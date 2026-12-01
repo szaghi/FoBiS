@@ -60,6 +60,24 @@ jobs:
     - name: Replay the tutorials
       run: pytest --no-cov tests/test_docs_examples.py
 
+  windows:
+    # Compiles on Windows with the MinGW gfortran of the runner image: the paths of every command hold backslashes
+    # there (issue #214). Only the tests that do not assume a POSIX system.
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+    - name: Compilers
+      run: |
+        gfortran --version
+        cpp --version
+    - name: Install package + test deps
+      run: pip install -e ".[dev]"
+    - name: Build and unit tests
+      run: pytest --no-cov tests/test_commands.py tests/test_cpp_includes.py tests/unit
+
   build:
     runs-on: ${{ matrix.os }}
     strategy:
