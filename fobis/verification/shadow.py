@@ -38,8 +38,9 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from dataclasses import dataclass
+
+from ..utils import split_command
 
 SHADOW_ROOT = os.path.join(".fobis", "shadow")
 NONE = "none"
@@ -162,7 +163,7 @@ def flags_for(shadow: str, compiler: str | None) -> ShadowFlags:
 
 def _units(flags: str | None) -> list[tuple[str, ...]]:
     """*flags* as units: a flag of ``_WITH_VALUE`` together with its value, any other word alone."""
-    words = shlex.split(flags or "")
+    words = split_command(flags or "")
     units: list[tuple[str, ...]] = []
     while words:
         word = words.pop(0)

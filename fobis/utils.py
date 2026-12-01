@@ -23,6 +23,7 @@ import contextlib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -134,6 +135,86 @@ def tracked_mod_files(track_file) -> list[str]:
     return []
 
 
+def _split_windows(command: str) -> list[str]:
+    """`split_command` on Windows: as `shlex.split`, but a backslash is a path separator unless a quote follows it."""
+    words: list[str] = []
+    word: str | None = None  # None: between two words
+    quote = ""
+    i = 0
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'" and command[i + 1 : i + 2] in ('"', "'"):
+            word = (word or "") + command[i + 1]
+            i += 1
+        elif quote:
+            if char == quote:
+                quote = ""
+            else:
+                word = (word or "") + char
+        elif char in "\"'":
+            quote = char
+            word = word or ""
+        elif char in " \t\r\n":  # shlex's white space: a file name may hold another (U+00A0)
+            if word is not None:
+                words.append(word)
+            word = None
+        else:
+            word = (word or "") + char
+        i += 1
+    if quote:
+        raise ValueError("No closing quotation")
+    if word is not None:
+        words.append(word)
+    return words
+
+
+def split_command(command: str) -> list[str]:
+    """The words of a command line, quoted as for a POSIX shell. On Windows a backslash is a path separator and is kept
+    (``src\\sub\\m.F90``): `shlex.split` removed it (issue #214). Before a quote it escapes the quote on every
+    platform (``-DNAME=\\"x\\"``)."""
+    return _split_windows(command) if os.name == "nt" else shlex.split(command)
+
+
+def _windows_executable(name: str) -> str | None:
+    """The ``NAME.exe`` a program *name* is on Windows, in the directories of PATH only. Never a batch file, which
+    ``cmd.exe`` runs: an ``&`` in a source's name would start a command. Never one of the current directory, which
+    `shutil.which` searches first: a project could replace its user's tools."""
+    if not name.lower().endswith((".exe", ".com")):
+        name += ".exe"
+    directories = [""] if os.path.dirname(name) else [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    return next((path for d in directories if os.path.isfile(path := os.path.join(d, name))), None)
+
+
+def find_program(name: str) -> str | None:
+    """The executable *name* runs, None without one (on Windows ``cpp`` is ``cpp.exe``, ``PreForM.py`` is
+    ``PreForM.py.exe``)."""
+    return _windows_executable(name) if os.name == "nt" else shutil.which(name)
+
+
+def command_args(cmd):
+    """
+    The argument list running *cmd* (a list is returned as it is).
+
+    On Windows a program whose name has a suffix (``PreForM.py``) is looked up as ``PreForM.py.exe``: the system adds
+    ``.exe`` only to a name without one.
+    """
+    if not isinstance(cmd, str):
+        return cmd
+    args = split_command(cmd)
+    if os.name == "nt" and args and "." in os.path.basename(args[0]):
+        args[0] = find_program(args[0]) or args[0]
+    return args
+
+
+def not_started(args, err: OSError) -> tuple[int, str]:
+    """(exit status, message) of a program that could not be started, as a shell reports them: 127 not found (the
+    compiler is not on PATH: icx, nvc of another toolchain), 126 otherwise (not executable, the command too long)."""
+    too_long = getattr(err, "winerror", None) == 206  # Windows reports it as a file not found
+    if isinstance(err, FileNotFoundError) and not too_long:
+        return 127, f"{args[0]}: command not found (is its toolchain loaded?)\n"
+    return 126, f"{args[0]}: {err.strerror or err}\n"
+
+
 def syswork(cmd, shell=False):
     """
     Function for executing system command 'cmd': for compiling and linking files.
@@ -147,15 +228,15 @@ def syswork(cmd, shell=False):
       interpreted; to be used only for commands written by the user, like the fobos rules
     """
     error = 0
-    args = cmd if shell or not isinstance(cmd, str) else shlex.split(cmd)
+    args = cmd if shell else command_args(cmd)
     try:
         output = subprocess.check_output(args, shell=shell, stderr=subprocess.STDOUT)
     except subprocess.CalledProcessError as err:
         error = err.returncode
         output = err.output
-    except FileNotFoundError:  # the compiler is not on PATH (icx, nvc of another toolchain): the shell's status
-        error = 127
-        output = f"{args[0]}: command not found (is its toolchain loaded?)\n".encode()
+    except OSError as err:
+        error, message = not_started(args, err)
+        output = message.encode()
     output = str(output, encoding="UTF-8", errors="replace")  # a compiler may echo a Latin-1 source line
     return [error, str(output)]
 

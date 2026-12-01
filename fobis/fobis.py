@@ -34,7 +34,7 @@ from .Cleaner import Cleaner
 from .FoBiSConfig import FoBiSConfig
 from .Gcov import Gcov, _mermaid_pie
 from .ParsedFile import ParsedFile
-from .utils import BuildFailed, dependency_hiearchy, dir_excluded, safe_mkdir, syswork, tracked_mod_files
+from .utils import BuildFailed, dependency_hiearchy, dir_excluded, safe_mkdir, split_command, syswork, tracked_mod_files
 
 
 def main():
@@ -1273,11 +1273,10 @@ def _compiler_guard(configuration, builder, c_sources=False):
 def _compiler_identity(compile_command: str) -> dict:
     """{command, path, version} of the compiler running *compile_command* (its first word, plus the option of a wrapper
     that selects its compiler: ``mpiifort -fc=ifx``, ``mpiicc -cc=icx``); empty without a command."""
-    import shlex
 
     from .verification.provenance import compiler_version
 
-    words = shlex.split(compile_command or "")
+    words = split_command(compile_command or "")
     command = words[:1] + [w for w in words[1:3] if w.startswith(("-fc=", "-f90=", "-cc=", "-compiler="))]
     if not command:
         return {}
@@ -2208,7 +2207,7 @@ def test_doctests(configuration, doctests, pfiles, nomodlibs, builder):
             builder.build(file_to_build=test, nomodlibs=nomodlibs, verbose=False, log=False, quiet=True)
             test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
             configuration.print_b("executing doctest " + os.path.basename(test_exe))
-            result = syswork(test_exe)
+            result = syswork([test_exe])
             if result[0] == 0:
                 # comparing results
                 test_result = os.path.join(
@@ -2484,7 +2483,7 @@ def is_ascii_kind_supported(configuration):
     builder.build(file_to_build=pfiles[0], verbose=configuration.cliargs.verbose, log=configuration.cliargs.log)
     os.remove(test_file_name)
     test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
-    result = syswork(test_exe)
+    result = syswork([test_exe])
     os.remove(test_exe)
     is_supported = False
     if result[0] == 0:
@@ -2518,7 +2517,7 @@ def is_ucs4_kind_supported(configuration):
     builder.build(file_to_build=pfiles[0], verbose=configuration.cliargs.verbose, log=configuration.cliargs.log)
     os.remove(test_file_name)
     test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
-    result = syswork(test_exe)
+    result = syswork([test_exe])
     os.remove(test_exe)
     is_supported = False
     if result[0] == 0:
@@ -2552,7 +2551,7 @@ def is_float128_kind_supported(configuration):
     builder.build(file_to_build=pfiles[0], verbose=configuration.cliargs.verbose, log=configuration.cliargs.log)
     os.remove(test_file_name)
     test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
-    result = syswork(test_exe)
+    result = syswork([test_exe])
     os.remove(test_exe)
     is_supported = False
     if result[0] == 0:
@@ -2880,7 +2879,6 @@ def run_fobis_merge_assist(configuration):
     ----------
     configuration : FoBiSConfig()
     """
-    import shlex
 
     from .ai.change import _git
     from .ai.crash import mode_infos
@@ -2942,7 +2940,7 @@ def run_fobis_merge_assist(configuration):
     mode = next((m for m in infos if m.name == wanted_mode), infos[0] if infos else None)
     compiler = mode.compiler if mode else "gnu"
     cflags = mode.cflags if mode else ""
-    defines = [t for t in shlex.split(cflags) if t.startswith(("-D", "-U", "-I"))]
+    defines = [t for t in split_command(cflags) if t.startswith(("-D", "-U", "-I"))]
     parser = configuration.fobos.fobos
     fc = None
     includes = []

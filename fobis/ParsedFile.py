@@ -100,14 +100,12 @@ import functools
 import operator
 import os
 import re
-import shlex
-import shutil
 from subprocess import STDOUT, CalledProcessError, check_output
 
 from .Dependency import Dependency
 from .Doctest import Doctest
 from .plan import external_procedures, is_fixed_form
-from .utils import dependency_closure, is_c_header, is_c_source
+from .utils import dependency_closure, find_program, is_c_header, is_c_source, split_command
 
 # definition of regular expressions
 __str_apex__ = r"('|" + r'")'
@@ -377,21 +375,12 @@ def _preprocessor_changes(text: str, preproc: str | None) -> bool:
 
 @functools.lru_cache(maxsize=16)
 def _which_cached(program: str, path_env: str | None) -> str | None:
-    return shutil.which(program, path=path_env)
+    return find_program(program)
 
 
 def _which(program: str) -> str | None:
-    """The executable *program* names on PATH, None without one (memoised per PATH value: asked for every file). On
-    Windows the suffixes of PATHEXT count: ``cpp`` is ``cpp.exe`` (issue #215)."""
+    """The executable *program* names on PATH, None without one (memoised per PATH value: asked for every file)."""
     return _which_cached(program, os.environ.get("PATH"))
-
-
-def _split_flags(flags: str) -> list[str]:
-    """The words of a string of preprocessor flags, quoted as for a POSIX shell. On Windows a backslash is a path
-    separator (``-Iinc\\sub``) and is kept, except before a quote or a space (``-DNAME=\\"x\\"``)."""
-    if os.name == "nt":
-        flags = re.sub(r"\\(?![\"' ])", r"\\\\", flags)
-    return shlex.split(flags)
 
 
 def _needs_preprocessing(extension: str, inc: list[str]) -> bool:
@@ -624,14 +613,14 @@ class ParsedFile:
                         command += ["-C", "-w"]
                     elif preprocessor == "fpp":
                         command += ["-w"]
-                    command += _split_flags(preproc or "")
+                    command += split_command(preproc or "")
                     # Always add the source file's own directory to the search
                     # path so `#include "header.H"` finds source-co-located
                     # headers (the common Fortran-with-cpp pattern).
                     command.append("-I" + (os.path.dirname(self.name) or "."))
                     # include directories are quoted as in the compile commands
                     for directory in [include] if isinstance(include, str) else include:
-                        command += _split_flags(f"-I{directory}") if directory else []
+                        command += split_command(f"-I{directory}") if directory else []
                     command.append(self.name)
                     # decoded leniently: a Latin-1 comment of an included file, a path in the Windows code page
                     source = check_output(command, shell=False, stderr=STDOUT, encoding="UTF-8", errors="replace")

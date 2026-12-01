@@ -36,10 +36,11 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable
+
+from .utils import split_command
 
 NAME = "compile_commands.json"
 PRIVATE = ".fobis"
@@ -53,7 +54,7 @@ def entry(builder, pfile, directory: str) -> dict:
     source instead, which is the file a tool has open.
     """
     steps = builder._compile_command(pfile)
-    words = shlex.split(steps[-1][0])
+    words = split_command(steps[-1][0])
     if len(steps) > 1:  # preprocessed first: the compile step reads the preprocessor's output
         _, preprocessed, _ = builder._compile_preprocessor(pfile)
         words = [pfile.name if word == preprocessed else word for word in words]

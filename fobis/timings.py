@@ -12,11 +12,12 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import shlex
 import subprocess
 import threading
 import time
 from typing import Any
+
+from .utils import command_args, not_started
 
 TIMINGS_FILE = ".fobis-timings.json"
 SCHEMA = 1
@@ -28,11 +29,11 @@ def run_measured(cmd: str | list[str]) -> tuple[int, str, int | None]:
     The peak memory is the child's own (``wait4``), not the maximum over every child of FoBiS: unavailable on
     platforms without ``os.wait4``, where it is None.
     """
-    args = shlex.split(cmd) if isinstance(cmd, str) else cmd
+    args = command_args(cmd)
     try:
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except FileNotFoundError:
-        return 127, f"{args[0]}: command not found (is its toolchain loaded?)\n", None
+    except OSError as err:
+        return (*not_started(args, err), None)
     assert proc.stdout is not None
     output = proc.stdout.read()
     proc.stdout.close()

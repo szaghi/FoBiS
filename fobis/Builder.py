@@ -31,14 +31,21 @@ import hashlib
 import json
 import operator
 import os
-import shlex
 from collections.abc import Callable
 from typing import Any
 
 from .Compiler import Compiler
 from .scheduler import available_cpus
 from .timings import Timings, run_steps_measured
-from .utils import check_results, print_fake, safe_mkdir, syswork, syswork_steps
+from .utils import (
+    check_results,
+    find_program,
+    print_fake,
+    safe_mkdir,
+    split_command,
+    syswork,
+    syswork_steps,
+)
 
 
 class Builder:
@@ -302,12 +309,7 @@ class Builder:
         self.preprocessor_no_o = preprocessor_no_o
         self.preprocessor_args = preprocessor_args
         if self.preprocessor:
-            preprocessor_exist = False
-            for path in os.environ["PATH"].split(os.pathsep):
-                preprocessor_exist = os.path.exists(os.path.join(path, self.preprocessor))
-                if preprocessor_exist:
-                    break
-            if not preprocessor_exist:
+            if find_program(self.preprocessor) is None:
                 self.print_w(
                     "Error: " + self.preprocessor + " is not in your PATH! You cannot use -preprocessor switch."
                 )
@@ -667,7 +669,7 @@ class Builder:
         """The files a link (or archive) command reads: every word naming an existing file (objects, libraries by
         path, a linker script), and ``-lNAME`` found as ``libNAME.a|.so`` in its ``-L`` directories (a library
         found elsewhere, a system one, is not followed)."""
-        words = shlex.split(cmd)
+        words = split_command(cmd)
         dirs = [w[2:] for w in words if w.startswith("-L") and len(w) > 2]
         inputs = []
         for word in words:

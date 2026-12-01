@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -238,7 +237,7 @@ class Fetcher:
         """
         from .verification.provenance import _is_source
 
-        code, commit = subprocess.getstatusoutput(f"git -C {shlex.quote(dep_dir)} rev-parse HEAD")
+        code, commit = syswork(["git", "-C", dep_dir, "rev-parse", "HEAD"])
         if code == 0:
             status = subprocess.run(
                 [

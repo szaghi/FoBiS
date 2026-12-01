@@ -436,13 +436,13 @@ def _record_cpp(monkeypatch, output=""):
     return calls
 
 
-def test_the_preprocessor_is_found_by_shutil_which(tmp_path, monkeypatch):
-    """On Windows `cpp` is `cpp.exe`: shutil.which applies PATHEXT, and what it finds is what runs."""
+def test_the_preprocessor_found_is_what_runs(tmp_path, monkeypatch):
+    """On Windows `cpp` is `cpp.exe` (`utils.find_program`)."""
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    monkeypatch.setattr("fobis.ParsedFile.shutil.which", lambda name, path=None: os.path.join(path, name + ".EXE"))
+    monkeypatch.setattr("fobis.ParsedFile.find_program", lambda name: f"found/{name}.exe")
     calls = _record_cpp(monkeypatch)
     ParsedFile(name=_write(tmp_path, "m.F90", "#define A b\nuse A\n")).parse()
-    assert [call[0] for call in calls] == [os.path.join(str(tmp_path / "bin"), "cpp.EXE")]
+    assert [call[0] for call in calls] == ["found/cpp.exe"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="execute permissions")
@@ -512,30 +512,6 @@ def test_the_preprocessor_arguments(tmp_path, monkeypatch):
         ["-C", "-w", "-DX=1", '-DNAME="a b"', source_dir, "-Iinc", "-Imy inc", name],
         ["-C", "-w", source_dir, "-Iinc", name],
     ]
-
-
-@pytest.mark.parametrize(
-    "flags, windows, posix",
-    [
-        (r"-Iinc\sub -DX", [r"-Iinc\sub", "-DX"], ["-Iincsub", "-DX"]),
-        (r"-I\\server\share", [r"-I\\server\share"], [r"-I\servershare"]),
-        (r'-I"C:\my inc\n"', [r"-IC:\my inc\n"], [r"-IC:\my inc\n"]),
-        (r"-DNAME=\"x\"", ['-DNAME="x"'], ['-DNAME="x"']),
-        (r"-DV=\'x\'", ["-DV='x'"], ["-DV='x'"]),
-        (r"-DP=a\ b", ["-DP=a b"], ["-DP=a b"]),
-        ("", [], []),
-    ],
-)
-def test_split_flags(flags, windows, posix, monkeypatch):
-    from fobis.ParsedFile import _split_flags
-
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "name", "nt")
-        on_windows = _split_flags(flags)
-        patch.setattr(os, "name", "posix")
-        on_posix = _split_flags(flags)
-    assert on_windows == windows
-    assert on_posix == posix
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a backslash cannot be in a Windows file name")

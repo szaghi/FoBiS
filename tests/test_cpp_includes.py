@@ -83,7 +83,7 @@ def test_an_edited_cpp_include_rebuilds_its_includer(project, capsys):
     assert code == 0 and "Nothing to compile" in out
     _edit(project / "src" / "body.INC", "y = 2\n", project / "build" / "obj" / "m.o")
     code, out, _ = _fobis(capsys, "build")
-    assert code == 0 and "Compiling src/m.F90" in out, out
+    assert code == 0 and "Compiling " + os.path.join("src", "m.F90") in out, out
     assert _run(project) == "2"
 
 
@@ -94,7 +94,7 @@ def test_an_edited_nested_cpp_include_rebuilds_its_includer(project, capsys):
     assert _run(project) == "3"
     _edit(project / "src" / "deep.INC", "y = 4\n", project / "build" / "obj" / "m.o")
     code, out, _ = _fobis(capsys, "build")
-    assert code == 0 and "Compiling src/m.F90" in out, out
+    assert code == 0 and "Compiling " + os.path.join("src", "m.F90") in out, out
     assert _run(project) == "4"
 
 

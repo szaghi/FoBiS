@@ -26,8 +26,9 @@ the compiler sees.
 from __future__ import annotations
 
 import re
-import shlex
 from dataclasses import dataclass, field
+
+from ..utils import split_command
 
 _DIRECTIVE_RE = re.compile(r"^\s*#\s*(\w+)\s*(.*?)\s*$")
 _TOKEN_RE = re.compile(r"\s*(?:(\d+)[uUlL]*|(\w+)|(&&|\|\||==|!=|<=|>=|<<|>>|[-+*/%<>!()~]))")
@@ -49,7 +50,7 @@ def parse_defines(flags: str) -> dict[str, str]:
     """
     defines: dict[str, str] = {}
     try:
-        tokens = shlex.split(flags)
+        tokens = split_command(flags)
     except ValueError:
         tokens = flags.split()
     i = 0
