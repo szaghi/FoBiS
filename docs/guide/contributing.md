@@ -114,6 +114,7 @@ Every push to `master` (and every PR targeting `master`) runs these jobs in para
 lint ──────────┐
 test ──────────┤
 docs-examples ─┼──► publish  (tag v* only)
+windows ───────┤
 wheel-roundtrip┤
 build ─────────┘  (3 OS × 3 Python versions)
 ```
@@ -127,7 +128,7 @@ build ─────────┘  (3 OS × 3 Python versions)
 | `build` | ubuntu / macOS / Windows × Python 3.10–3.12 | `pip install -e .` + entry-point smoke test |
 | `publish` | ubuntu, Python 3.12 | builds wheel/sdist, pushes to PyPI via OIDC |
 
-`publish` only runs when the commit is a `v*` tag **and** the jobs of the diagram pass.
+`publish` only runs when the commit is a `v*` tag **and** all the other jobs pass.
 
 ::: tip Before opening a PR
 Run `make lint && make test` locally. The CI will reject PRs that fail either check, and fixing them after the fact costs extra round-trips.

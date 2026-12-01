@@ -47,7 +47,7 @@ The `python-package.yml` workflow's jobs:
 | `lint` | push/PR to master, tag `v*` | ruff check + format |
 | `test` | push/PR to master, tag `v*` | pytest on ubuntu + gfortran, with coverage, without the tutorial replay |
 | `docs-examples` | push/PR to master, tag `v*` | `tests/test_docs_examples.py` alone (the tutorial replay), coverage off |
-| `windows` | push/PR to master, tag `v*` | real builds on Windows with the image's MinGW gfortran: `tests/test_commands.py`, `tests/test_cpp_includes.py`, `tests/unit` (not among `publish`'s needs) |
+| `windows` | push/PR to master, tag `v*` | real builds on Windows with the image's MinGW gfortran: `tests/test_commands.py`, `tests/test_cpp_includes.py`, `tests/unit` |
 | `build` | push/PR to master, tag `v*` | smoke-test entry points across 3 OS × 4 Python |
 | `publish` | tag `v*` only | `python -m build` + PyPI OIDC publish |
 
