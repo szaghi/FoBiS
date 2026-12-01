@@ -101,6 +101,7 @@ import operator
 import os
 import re
 import shlex
+import shutil
 from subprocess import STDOUT, CalledProcessError, check_output
 
 from .Dependency import Dependency
@@ -375,13 +376,22 @@ def _preprocessor_changes(text: str, preproc: str | None) -> bool:
 
 
 @functools.lru_cache(maxsize=16)
-def _on_path_cached(program: str, path_env: str) -> bool:
-    return any(os.path.exists(os.path.join(path, program)) for path in path_env.split(os.pathsep))
+def _which_cached(program: str, path_env: str | None) -> str | None:
+    return shutil.which(program, path=path_env)
 
 
-def _on_path(program: str) -> bool:
-    """Whether *program* is on PATH (memoised per PATH value: asked for every file)."""
-    return _on_path_cached(program, os.environ.get("PATH", ""))
+def _which(program: str) -> str | None:
+    """The executable *program* names on PATH, None without one (memoised per PATH value: asked for every file). On
+    Windows the suffixes of PATHEXT count: ``cpp`` is ``cpp.exe`` (issue #215)."""
+    return _which_cached(program, os.environ.get("PATH"))
+
+
+def _split_flags(flags: str) -> list[str]:
+    """The words of a string of preprocessor flags, quoted as for a POSIX shell. On Windows a backslash is a path
+    separator (``-Iinc\\sub``) and is kept, except before a quote or a space (``-DNAME=\\"x\\"``)."""
+    if os.name == "nt":
+        flags = re.sub(r"\\(?![\"' ])", r"\\\\", flags)
+    return shlex.split(flags)
 
 
 def _needs_preprocessing(extension: str, inc: list[str]) -> bool:
@@ -604,41 +614,36 @@ class ParsedFile:
         if _needs_preprocessing(self.extension, inc):
             raw = str(openReader(self.name).read())
         if raw is not None and _preprocessor_changes(raw, preproc):
-            preprocessor_exist = _on_path(preprocessor)
-            if preprocessor_exist:
-                if preprocessor == "cpp":
-                    preprocessor += " -C -w "
-                elif preprocessor == "fpp":
-                    preprocessor += " -w "
-                if preproc is None:
-                    preproc = ""
-                # Always add the source file's own directory to the search
-                # path so `#include "header.H"` finds source-co-located
-                # headers (the common Fortran-with-cpp pattern).
-                includes_list = [os.path.dirname(self.name) or "."]
-                if len(include) > 0:
-                    if isinstance(include, str):
-                        includes_list.append(include)
-                    else:
-                        includes_list.extend(include)
-                includes = " " + " ".join(f"-I{p}" for p in includes_list) + " "
+            executable = _which(preprocessor)
+            if executable:
                 try:
-                    source = str(
-                        check_output(
-                            shlex.split(preprocessor + " " + preproc + includes + self.name),
-                            shell=False,
-                            stderr=STDOUT,
-                            encoding="UTF-8",
-                        )
-                    )
-                    source = source.replace("\\n", "\n")
+                    # an argument list, never one string split into words: the source's path keeps its backslashes
+                    # (Windows) and its spaces
+                    command = [executable]
+                    if preprocessor == "cpp":
+                        command += ["-C", "-w"]
+                    elif preprocessor == "fpp":
+                        command += ["-w"]
+                    command += _split_flags(preproc or "")
+                    # Always add the source file's own directory to the search
+                    # path so `#include "header.H"` finds source-co-located
+                    # headers (the common Fortran-with-cpp pattern).
+                    command.append("-I" + (os.path.dirname(self.name) or "."))
+                    # include directories are quoted as in the compile commands
+                    for directory in [include] if isinstance(include, str) else include:
+                        command += _split_flags(f"-I{directory}") if directory else []
+                    command.append(self.name)
+                    # decoded leniently: a Latin-1 comment of an included file, a path in the Windows code page
+                    source = check_output(command, shell=False, stderr=STDOUT, encoding="UTF-8", errors="replace")
                     preprocessed = True
-                except CalledProcessError:
+                except (CalledProcessError, OSError, ValueError):
                     # cpp failed (e.g. missing include path the user must
-                    # provide).  Fall back to the raw file so dependency
-                    # scanning can still proceed; macro-driven `use` lines
-                    # may show up as "unreachable" warnings, but that's
-                    # better than crashing the whole parse.
+                    # provide), could not be started (another architecture's
+                    # binary) or its flags cannot be split (an unclosed quote).
+                    # Fall back to the raw file so dependency scanning can
+                    # still proceed; macro-driven `use` lines may show up as
+                    # "unreachable" warnings, but that's better than crashing
+                    # the whole parse.
                     source = raw
             else:
                 source = raw

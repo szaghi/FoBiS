@@ -247,9 +247,9 @@ def test_parse_cpp_include_dependency_from_linemarker(tmp_path, monkeypatch):
     `<built-in>` are compiler infrastructure, not project dependencies.
     """
     (tmp_path / "src").mkdir()
-    # A file named `cpp` in PATH is all ParsedFile checks before preprocessing;
+    # An executable named `cpp` in PATH is all ParsedFile checks before preprocessing;
     # check_output itself is stubbed with a synthetic cpp output.
-    _write(tmp_path, "cpp", "")
+    os.chmod(_write(tmp_path, "cpp.exe" if os.name == "nt" else "cpp", ""), 0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     preprocessed = (
         '# 1 "src/m.F90"\n'
@@ -417,6 +417,161 @@ def test_parse_F90_expands_ifdef_guarded_use(tmp_path):
     dep_names2 = [d.name.lower() for d in pf2.dependencies]
     assert "backend_seq" in dep_names2
     assert "backend_acc" not in dep_names2
+
+
+# ---------------------------------------------------------------------------
+# The preprocessor's command (issue #215): found as the system finds it, paths passed as they are
+# ---------------------------------------------------------------------------
+
+
+def _record_cpp(monkeypatch, output=""):
+    """Replace the cpp call: the argument lists it gets, the text it answers with."""
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return output
+
+    monkeypatch.setattr("fobis.ParsedFile.check_output", run)
+    return calls
+
+
+def test_the_preprocessor_is_found_by_shutil_which(tmp_path, monkeypatch):
+    """On Windows `cpp` is `cpp.exe`: shutil.which applies PATHEXT, and what it finds is what runs."""
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr("fobis.ParsedFile.shutil.which", lambda name, path=None: os.path.join(path, name + ".EXE"))
+    calls = _record_cpp(monkeypatch)
+    ParsedFile(name=_write(tmp_path, "m.F90", "#define A b\nuse A\n")).parse()
+    assert [call[0] for call in calls] == [os.path.join(str(tmp_path / "bin"), "cpp.EXE")]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="execute permissions")
+def test_a_file_that_cannot_be_executed_is_not_the_preprocessor(tmp_path, monkeypatch):
+    """A directory or a plain file named `cpp` on PATH was taken for the preprocessor, and running it failed."""
+    (tmp_path / "one" / "cpp").mkdir(parents=True)
+    (tmp_path / "two").mkdir()
+    _write(tmp_path, "two/cpp", "not a program")
+    monkeypatch.setenv("PATH", os.pathsep.join(str(tmp_path / d) for d in ("one", "two")))
+    pf = ParsedFile(name=_write(tmp_path, "m.F90", "#define A b\nmodule m\nuse A\nend module m\n"))
+    pf.parse()
+    assert [d.name for d in pf.dependencies] == ["A"]  # read as it is
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script")
+@pytest.mark.parametrize("program", ["#!/no/such/interpreter\n", "\x7fELF of another machine"])
+def test_a_preprocessor_that_cannot_start_is_no_crash(tmp_path, monkeypatch, program):
+    """An executable `cpp` the system cannot start (relocated script, another architecture): the raw text is read."""
+    (tmp_path / "bin").mkdir()
+    os.chmod(_write(tmp_path, "bin/cpp", program), 0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    pf = ParsedFile(name=_write(tmp_path, "m.F90", "#define A b\nmodule m\nuse A\nend module m\n"))
+    pf.parse()
+    assert [d.name for d in pf.dependencies] == ["A"]
+
+
+def test_flags_that_cannot_be_split_are_no_crash(tmp_path):
+    pf = ParsedFile(name=_write(tmp_path, "m.F90", "#define A b\nmodule m\nuse A\nend module m\n"))
+    pf.parse(preproc='-DX="unclosed')
+    assert [d.name for d in pf.dependencies] == ["A"]
+
+
+def test_an_included_file_that_is_not_utf8(tmp_path):
+    """The preprocessor's output is decoded leniently (a Latin-1 comment was a traceback)."""
+    import shutil
+
+    if shutil.which("cpp") is None:
+        pytest.skip("cpp not available in PATH")
+    (tmp_path / "h.inc").write_bytes(b"! caf\xe9\n")
+    pf = ParsedFile(name=_write(tmp_path, "m.F90", '#include "h.inc"\nmodule m\nuse a\nend module m\n'))
+    pf.parse()
+    assert sorted(os.path.basename(d.name) for d in pf.dependencies) == ["a", "h.inc"]
+
+
+def test_parse_with_path_unset(tmp_path, monkeypatch):
+    """Without PATH the system's default path is searched."""
+    monkeypatch.delenv("PATH", raising=False)
+    _record_cpp(monkeypatch, "module m\nend module m\n")
+    pf = ParsedFile(name=_write(tmp_path, "m.F90", "#define A b\nmodule m\nend module m\n"))
+    pf.parse()
+    assert pf.module_names == ["m"]
+
+
+def test_the_preprocessor_arguments(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    cpp = _write(tmp_path, "bin/cpp.exe" if os.name == "nt" else "bin/cpp", "")
+    os.chmod(cpp, 0o755)
+    monkeypatch.setenv("PATH", str(bindir))
+    calls = _record_cpp(monkeypatch)
+    (tmp_path / "my src").mkdir()
+    name = _write(tmp_path, "my src/m.F90", "#define A b\n")
+    ParsedFile(name=name).parse(preproc="-DX=1 -DNAME='\"a b\"'", include=["inc", "'my inc'"])
+    ParsedFile(name=name).parse(preproc=None, include="inc")
+    source_dir = "-I" + os.path.dirname(name)
+    assert [call[1:] for call in calls] == [
+        ["-C", "-w", "-DX=1", '-DNAME="a b"', source_dir, "-Iinc", "-Imy inc", name],
+        ["-C", "-w", source_dir, "-Iinc", name],
+    ]
+
+
+@pytest.mark.parametrize(
+    "flags, windows, posix",
+    [
+        (r"-Iinc\sub -DX", [r"-Iinc\sub", "-DX"], ["-Iincsub", "-DX"]),
+        (r"-I\\server\share", [r"-I\\server\share"], [r"-I\servershare"]),
+        (r'-I"C:\my inc\n"', [r"-IC:\my inc\n"], [r"-IC:\my inc\n"]),
+        (r"-DNAME=\"x\"", ['-DNAME="x"'], ['-DNAME="x"']),
+        (r"-DV=\'x\'", ["-DV='x'"], ["-DV='x'"]),
+        (r"-DP=a\ b", ["-DP=a b"], ["-DP=a b"]),
+        ("", [], []),
+    ],
+)
+def test_split_flags(flags, windows, posix, monkeypatch):
+    from fobis.ParsedFile import _split_flags
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "name", "nt")
+        on_windows = _split_flags(flags)
+        patch.setattr(os, "name", "posix")
+        on_posix = _split_flags(flags)
+    assert on_windows == windows
+    assert on_posix == posix
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a backslash cannot be in a Windows file name")
+@pytest.mark.parametrize("directory", ["my src", r"src\new"])
+def test_parse_F90_of_a_directory_with_spaces_or_backslashes(tmp_path, directory):
+    """Split as a shell splits it, the path named another file, cpp failed and the raw text was read; a literal
+    ``\\n`` in cpp's output (``src\\new`` in a linemarker) was taken for the end of a line."""
+    import shutil
+
+    if shutil.which("cpp") is None:
+        pytest.skip("cpp not available in PATH")
+    (tmp_path / directory).mkdir()
+    body = _write(tmp_path, f"{directory}/body.INC", "x = 1\n")
+    name = _write(
+        tmp_path,
+        f"{directory}/m.F90",
+        '#define REAL_MODULE kinds\nmodule m\nuse REAL_MODULE\n#include "body.INC"\nend module m\n',
+    )
+    pf = ParsedFile(name=name)
+    pf.parse()
+    assert [(d.type, d.name, d.located) for d in pf.dependencies] == [
+        ("module", "kinds", False),
+        ("include", body, True),
+    ]
+
+
+def test_parse_F90_keeps_a_literal_backslash_n(tmp_path):
+    """``\\n`` in a string of a preprocessed source is no end of line."""
+    import shutil
+
+    if shutil.which("cpp") is None:
+        pytest.skip("cpp not available in PATH")
+    src = "#define X 1\nmodule m\ncontains\nsubroutine s\nprint *, 'a\\nuse phantom'\nend subroutine s\nend module m\n"
+    pf = ParsedFile(name=_write(tmp_path, "m.F90", src))
+    pf.parse()
+    assert pf.dependencies == []
 
 
 def test_parse_lowercase_f90_skips_cpp(tmp_path):
