@@ -39,6 +39,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..utils import executable_name
 from . import provenance as prov
 from .case import DEFAULT_LAUNCHER, Case, launcher_words
 from .probes import Quantity, RunOutput, extract
@@ -251,7 +252,7 @@ class LocalRunner:
             return None, {"status": "error", "errors": [f"target {case.target} does not exist"]}
         name = f"{case.name}-{mode or 'default'}" + (f"-{self.shadow}" if self.shadow else "")
         name += f"-{self.variant.name}" if self.variant else ""
-        binary = os.path.join(self.runs_dir, "bin", _SAFE.sub("_", name))
+        binary = executable_name(os.path.join(self.runs_dir, "bin", _SAFE.sub("_", name)))
         os.makedirs(os.path.dirname(binary), exist_ok=True)
         record_path = binary + ".signature.json"
         signature = self.signature(mode)
@@ -295,7 +296,7 @@ class LocalRunner:
         """Build the case's target from scratch and return (built?, the build's whole output): the compiler's
         reports (``-fopt-info``, ``-Minfo`` among the variant's flags) included."""
         name = f"{case.name}-{mode or 'default'}-log" + (f"-{self.variant.name}" if self.variant else "")
-        binary = os.path.join(self.runs_dir, "bin", _SAFE.sub("_", name))
+        binary = executable_name(os.path.join(self.runs_dir, "bin", _SAFE.sub("_", name)))
         os.makedirs(os.path.dirname(binary), exist_ok=True)
         args = ["build", "--target", case.target, "--output", binary, "--force-compile", *self._mode_args(mode)]
         try:

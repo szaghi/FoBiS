@@ -124,7 +124,7 @@ build ─────────┘  (3 OS × 3 Python versions)
 | `lint` | ubuntu, Python 3.12 | `ruff check` + `ruff format --check` |
 | `test` | ubuntu, Python 3.12 + gfortran | `pytest` suite with coverage, without the tutorial replay |
 | `docs-examples` | ubuntu, Python 3.12 + gfortran | `tests/test_docs_examples.py` alone: replays the tutorials |
-| `windows` | Windows, Python 3.12 + MinGW gfortran | real builds (`tests/test_commands.py`, `tests/test_cpp_includes.py`) and `tests/unit` |
+| `windows` | Windows, Python 3.12 + MinGW gfortran | real builds (`tests/test_commands.py`, `tests/test_program_names.py` and others, see the workflow) and `tests/unit` |
 | `build` | ubuntu / macOS / Windows × Python 3.10–3.12 | `pip install -e .` + entry-point smoke test |
 | `publish` | ubuntu, Python 3.12 | builds wheel/sdist, pushes to PyPI via OIDC |
 

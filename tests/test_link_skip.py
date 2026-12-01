@@ -11,6 +11,9 @@ import time
 import pytest
 
 from fobis.fobis import run_fobis
+from fobis.utils import executable_name
+
+PROGRAM = os.path.join(".", executable_name("p"))
 
 pytestmark = pytest.mark.skipif(shutil.which("gfortran") is None, reason="gfortran not on PATH")
 
@@ -39,12 +42,12 @@ def _later(path):
 def test_second_build_skips_the_link(tmp_path, monkeypatch, capsys):
     _project(tmp_path)
     monkeypatch.chdir(tmp_path)
-    assert "Linking ./p" in _build(capsys)
-    built = os.path.getmtime(tmp_path / "p")
+    assert f"Linking {PROGRAM}" in _build(capsys)
+    built = os.path.getmtime(tmp_path / PROGRAM)
     out = _build(capsys)
-    assert "Target ./p is up to date: link skipped" in out
+    assert f"Target {PROGRAM} is up to date: link skipped" in out
     assert "Linking" not in out.replace("Linking flags", "")
-    assert os.path.getmtime(tmp_path / "p") == built
+    assert os.path.getmtime(tmp_path / PROGRAM) == built
 
 
 @pytest.mark.parametrize(
@@ -66,10 +69,10 @@ def test_what_links_again(tmp_path, monkeypatch, capsys, change):
     elif change == "force":
         extra = [*extra, "--force-compile"]
     elif change == "delete":
-        os.remove(tmp_path / "p")
+        os.remove(tmp_path / PROGRAM)
     elif change == "library":
         _later(tmp_path / "libx.a")
-    assert "Linking ./p" in _build(capsys, *extra)
+    assert f"Linking {PROGRAM}" in _build(capsys, *extra)
 
 
 def test_a_library_found_by_name_in_lib_dir(tmp_path, monkeypatch, capsys):
@@ -81,7 +84,7 @@ def test_a_library_found_by_name_in_lib_dir(tmp_path, monkeypatch, capsys):
     _build(capsys, *args)
     assert "link skipped" in _build(capsys, *args)
     _later(tmp_path / "lib" / "liby.a")
-    assert "Linking ./p" in _build(capsys, *args)
+    assert f"Linking {PROGRAM}" in _build(capsys, *args)
 
 
 def test_static_library_archive_skipped(tmp_path, monkeypatch, capsys):
@@ -91,10 +94,10 @@ def test_static_library_archive_skipped(tmp_path, monkeypatch, capsys):
     run_fobis(fake_args=args)
     capsys.readouterr()
     run_fobis(fake_args=args)
-    assert "Target ./libb.a is up to date: archive skipped" in capsys.readouterr().out
+    assert f"Target {os.path.join('.', 'libb.a')} is up to date: archive skipped" in capsys.readouterr().out
     _later(src / "a.f90")
     run_fobis(fake_args=args)
-    assert "Linking ./libb.a" in capsys.readouterr().out
+    assert f"Linking {os.path.join('.', 'libb.a')}" in capsys.readouterr().out
 
 
 def test_skipped_across_processes(tmp_path):

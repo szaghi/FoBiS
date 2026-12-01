@@ -35,7 +35,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
-from .utils import check_results, print_fake, syswork
+from .utils import check_results, executable_name, print_fake, syswork
 
 # ---------------------------------------------------------------------------
 # Feature flag routing
@@ -1332,6 +1332,8 @@ class Fobos:
                 elif mklib.lower() == "static":
                     output = output + ".a"
                 output = os.path.normpath(os.path.join(build_dir, output))
+        if not mklib:
+            output = executable_name(output)
         if toprint:
             # self.print_w(output)
             print(output)

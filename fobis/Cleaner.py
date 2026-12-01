@@ -23,7 +23,7 @@ This is a class designed for controlling the cleaning phase.
 import os
 import shutil
 
-from .utils import print_fake
+from .utils import executable_name, print_fake
 
 BUILD_RECORDS = (
     ".fobis-links.json",
@@ -152,19 +152,19 @@ class Cleaner:
         Function clean_target clean compiled targets.
         """
         if self.target:
-            if self.output:
-                exe = self.output
+            stem = os.path.splitext(os.path.basename(self.target))[0]
+            mklib = (self.mklib or "").lower()
+            if not mklib:
+                names = [executable_name(self.output or stem)]
+            elif self.output:  # a library, or a program: a program is linked as one in a library mode too
+                names = [executable_name(self.output), self.output]
             else:
-                if self.mklib:
-                    if self.mklib.lower() == "static":
-                        exe = os.path.splitext(os.path.basename(self.target))[0] + ".a"
-                    elif self.mklib.lower() == "shared":
-                        exe = os.path.splitext(os.path.basename(self.target))[0] + ".so"
-                else:
-                    exe = os.path.splitext(os.path.basename(self.target))[0]
-            if os.path.exists(os.path.join(self.build_dir, exe)):
-                self.print_w("Removing " + os.path.join(self.build_dir, exe))
-                os.remove(os.path.join(self.build_dir, exe))
+                names = [stem + {"static": ".a", "shared": ".so"}.get(mklib, "")]
+            for path in dict.fromkeys(os.path.join(self.build_dir, name) for name in names):
+                if os.path.isfile(path):
+                    self.print_w("Removing " + path)
+                    os.remove(path)
+                    break
             # the build log is written in the build directory (ParsedFile.save_build_log), not in the current one
             log = os.path.join(self.build_dir, "build_" + os.path.splitext(os.path.basename(self.target))[0] + ".log")
             if os.path.exists(log):

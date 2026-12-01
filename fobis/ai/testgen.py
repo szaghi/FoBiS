@@ -48,6 +48,7 @@ from ..analysis import FileUnits, Unit, read_source
 from ..analysis.units import Decl
 from ..lint.engine import analyse
 from ..llm.provider import bounded, messages
+from ..utils import executable_name
 from .diagnostics import parse_diagnostics
 from .grounding import ContextBundle, Source, load_prompt
 from .impact import Entity, module_api
@@ -565,7 +566,7 @@ class Sandbox:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)
-        binary = os.path.join(self._tmp.name, "bin", name)
+        binary = executable_name(os.path.join(self._tmp.name, "bin", name))
         os.makedirs(os.path.dirname(binary), exist_ok=True)
         if os.path.exists(binary):
             os.remove(binary)

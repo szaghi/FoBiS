@@ -5,6 +5,7 @@ import os
 import shutil
 
 from fobis.fobis import run_fobis
+from fobis.utils import executable_name
 
 # Absolute path to the tests/ directory — used by helpers to chdir into fixtures.
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -48,7 +49,7 @@ def run_build(monkeypatch, directory, tmp_path):
 
     try:
         run_fobis(fake_args=["build", "-f", "fobos"])
-        build_ok = os.path.exists(directory)
+        build_ok = os.path.exists(executable_name(directory)) or os.path.exists(directory)
     except (Exception, SystemExit):
         if directory == "build-test6":
             with open("building-errors.log") as logerror:
@@ -68,7 +69,7 @@ def run_clean(monkeypatch, directory):
     run_fobis(fake_args=["build", "-f", "fobos"])
     run_fobis(fake_args=["clean", "-f", "fobos"])
 
-    return not os.path.exists(directory)
+    return not (os.path.exists(executable_name(directory)) or os.path.exists(directory))
 
 
 def make_makefile(monkeypatch, directory):

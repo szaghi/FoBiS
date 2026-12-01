@@ -267,7 +267,8 @@ mod_dir   = mod/
 ```
 
 `obj_dir` and `mod_dir` (default `./obj/` and `./mod/`) are inside `build_dir` (default `./`); the program goes to
-`build_dir`, named after its file or `output`. One `build_dir` per mode keeps the modes' objects apart.
+`build_dir`, named after its file or `output` (on Windows with `.exe`, added to a name without it). One `build_dir`
+per mode keeps the modes' objects apart.
 
 ```bash
 fobis build --mode release --build-dir /scratch/me/quad    # wins over the mode's build_dir

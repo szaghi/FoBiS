@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
 
-from .utils import print_fake
+from .utils import executable_name, print_fake
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -355,7 +355,7 @@ class TestRunner:
         runnable: list[tuple[int, dict, str]] = []
         for test in filtered:
             if no_build:  # where build_fn puts them
-                binary = os.path.join(self.build_dir, "test", test["name"])
+                binary = executable_name(os.path.join(self.build_dir, "test", test["name"]))
             else:
                 binary = build_fn(test)
             if binary is None or not os.path.isfile(binary):

@@ -76,7 +76,7 @@ jobs:
     - name: Install package + test deps
       run: pip install -e ".[dev]"
     - name: Build and unit tests
-      run: pytest --no-cov tests/test_commands.py tests/test_cpp_includes.py tests/unit
+      run: pytest --no-cov tests/test_commands.py tests/test_cpp_includes.py tests/test_program_names.py tests/test_doctest.py tests/test_link_skip.py tests/test_run.py tests/unit
 
   build:
     runs-on: ${{ matrix.os }}

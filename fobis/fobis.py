@@ -34,7 +34,16 @@ from .Cleaner import Cleaner
 from .FoBiSConfig import FoBiSConfig
 from .Gcov import Gcov, _mermaid_pie
 from .ParsedFile import ParsedFile
-from .utils import BuildFailed, dependency_hiearchy, dir_excluded, safe_mkdir, split_command, syswork, tracked_mod_files
+from .utils import (
+    BuildFailed,
+    dependency_hiearchy,
+    dir_excluded,
+    executable_name,
+    safe_mkdir,
+    split_command,
+    syswork,
+    tracked_mod_files,
+)
 
 
 def main():
@@ -2205,7 +2214,7 @@ def test_doctests(configuration, doctests, pfiles, nomodlibs, builder):
             os.path.basename(os.path.splitext(exc)[0]) for exc in configuration.cliargs.exclude_from_doctests
         ]:
             builder.build(file_to_build=test, nomodlibs=nomodlibs, verbose=False, log=False, quiet=True)
-            test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
+            test_exe = builder.get_output_name(test)
             configuration.print_b("executing doctest " + os.path.basename(test_exe))
             result = syswork([test_exe])
             if result[0] == 0:
@@ -2303,7 +2312,8 @@ def save_makefile(configuration, pfiles, builder):
         mklib = (configuration.cliargs.mklib or "").lower() if matched else ""
         for pfile in pfiles:
             save_target_rule = pfile in matched if matched else pfile.program
-            if mklib:  # a library mode: the library, named as fobis build names it (output, else NAME.a/NAME.so)
+            library = "" if pfile.program else mklib  # a program is linked as one in a library mode too
+            if library:  # named as fobis build names it (output, else NAME.a/NAME.so)
                 name = os.path.basename(builder.get_output_name(pfile, configuration.cliargs.output, mklib))
             elif matched:  # the name fobis build gives it
                 name = configuration.cliargs.output or os.path.splitext(os.path.basename(pfile.name))[0]
@@ -2321,7 +2331,7 @@ def save_makefile(configuration, pfiles, builder):
                     string.append("$(DEXE)" + name + ": $(MKDIRS) " + "$(DOBJ)" + pfile.obj_name.lower() + ".o\n")
                 string.append("\t@rm -f $(filter-out $(DOBJ)" + pfile.obj_name.lower() + ".o,$(EXESOBJ))\n")
                 string.append("\t@echo $(LITEXT)\n")
-                if mklib == "static":  # an archive of the objects; the shared library links like a program (-shared)
+                if library == "static":  # an archive of the objects; the shared library links like a program (-shared)
                     string.append("\t@$(AR) $(ARFLAGS) $@ $(DOBJ)*.o\n")
                     if builder.ranlib:
                         string.append("\t@$(RANLIB) $@\n")
@@ -2482,7 +2492,7 @@ def is_ascii_kind_supported(configuration):
     dependency_hiearchy(builder=builder, pfiles=pfiles, print_w=configuration.print_r)
     builder.build(file_to_build=pfiles[0], verbose=configuration.cliargs.verbose, log=configuration.cliargs.log)
     os.remove(test_file_name)
-    test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
+    test_exe = builder.get_output_name(test)
     result = syswork([test_exe])
     os.remove(test_exe)
     is_supported = False
@@ -2516,7 +2526,7 @@ def is_ucs4_kind_supported(configuration):
     dependency_hiearchy(builder=builder, pfiles=pfiles, print_w=configuration.print_r)
     builder.build(file_to_build=pfiles[0], verbose=configuration.cliargs.verbose, log=configuration.cliargs.log)
     os.remove(test_file_name)
-    test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
+    test_exe = builder.get_output_name(test)
     result = syswork([test_exe])
     os.remove(test_exe)
     is_supported = False
@@ -2550,7 +2560,7 @@ def is_float128_kind_supported(configuration):
     dependency_hiearchy(builder=builder, pfiles=pfiles, print_w=configuration.print_r)
     builder.build(file_to_build=pfiles[0], verbose=configuration.cliargs.verbose, log=configuration.cliargs.log)
     os.remove(test_file_name)
-    test_exe = os.path.join(builder.build_dir, os.path.splitext(os.path.basename(test.name))[0])
+    test_exe = builder.get_output_name(test)
     result = syswork([test_exe])
     os.remove(test_exe)
     is_supported = False
@@ -2655,7 +2665,7 @@ def run_fobis_run(configuration):
         # built by build --examples --target-filter NAME in the mode's build directory, named as any target
         output_path = os.path.join(
             fobos.get(option="build_dir", mode=mode, toprint=False) or "./",
-            t_dict.get("output") or os.path.splitext(os.path.basename(source))[0],
+            executable_name(t_dict.get("output") or os.path.splitext(os.path.basename(source))[0]),
         )
         build_mode = mode
         example_args = ["--examples", "--target-filter", example_name]
@@ -2689,12 +2699,13 @@ def run_fobis_run(configuration):
             run_fobis(fake_args=build_args)
 
     # Resolve binary if needed
-    if output_path and not os.path.isfile(output_path):
-        # Try inside build_dir
-        bd = getattr(cliargs, "build_dir", "build")
-        candidate = os.path.join(bd, os.path.basename(output_path))
-        if os.path.isfile(candidate):
-            output_path = candidate
+    if output_path:
+        # as given, then inside build_dir; on Windows `fobis run prog` runs prog.exe, before any file named prog
+        inside = os.path.join(getattr(cliargs, "build_dir", "build"), os.path.basename(output_path))
+        for candidate in (executable_name(output_path), executable_name(inside), output_path, inside):
+            if os.path.isfile(candidate):
+                output_path = candidate
+                break
 
     if not dry_run and not os.path.isfile(output_path):
         configuration.print_r(
@@ -5317,7 +5328,7 @@ def run_fobis_test(configuration):
         src = test["source"]
         out_dir = os.path.join(build_dir, "test")
         os.makedirs(out_dir, exist_ok=True)
-        binary = os.path.join(out_dir, test["name"])
+        binary = executable_name(os.path.join(out_dir, test["name"]))
         with contextlib.suppress(FileNotFoundError):
             os.remove(binary)  # a build that produces nothing must not leave an older program to run
         # absolute: the builder joins -output to the mode's build_dir, which would prefix it twice
@@ -5398,7 +5409,7 @@ def _run_fobis_test_json(configuration, tests, test_dir):
     builds: dict[str, dict] = {}
 
     def build_test(test):
-        binary = os.path.join(build_dir, "test", test["name"])
+        binary = executable_name(os.path.join(build_dir, "test", test["name"]))
         os.makedirs(os.path.dirname(binary), exist_ok=True)
         with contextlib.suppress(FileNotFoundError):
             os.remove(binary)  # a build that produces nothing must not leave an older program to run

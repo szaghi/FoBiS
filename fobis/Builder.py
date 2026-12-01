@@ -39,6 +39,7 @@ from .scheduler import available_cpus
 from .timings import Timings, run_steps_measured
 from .utils import (
     check_results,
+    executable_name,
     find_program,
     print_fake,
     safe_mkdir,
@@ -891,16 +892,14 @@ class Builder:
         output : str
           output build file name
         """
+        if file_to_build.program or not mklib:  # a program is linked as one in a library mode too
+            return executable_name(os.path.join(self.build_dir, output or file_to_build.basename))
         if output:
             build_name = os.path.join(self.build_dir, output)
-        else:
-            if mklib is not None:
-                if mklib.lower() == "shared":
-                    build_name = os.path.join(self.build_dir, file_to_build.basename + ".so")
-                elif mklib.lower() == "static":
-                    build_name = os.path.join(self.build_dir, file_to_build.basename + ".a")
-            else:
-                build_name = os.path.join(self.build_dir, file_to_build.basename)
+        elif mklib.lower() == "shared":
+            build_name = os.path.join(self.build_dir, file_to_build.basename + ".so")
+        elif mklib.lower() == "static":
+            build_name = os.path.join(self.build_dir, file_to_build.basename + ".a")
         return build_name
 
     def get_track_build_file(self, file_to_build: Any) -> str:

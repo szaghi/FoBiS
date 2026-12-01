@@ -185,6 +185,12 @@ def _windows_executable(name: str) -> str | None:
     return next((path for d in directories if os.path.isfile(path := os.path.join(d, name))), None)
 
 
+def executable_name(path: str) -> str:
+    """The file a program *path* is linked into: ``.exe`` is added on Windows (issue #223), as compilers do to a name
+    without a suffix only (``-o prog`` writes ``prog.exe``, ``-o v1.2`` writes ``v1.2``)."""
+    return path + ".exe" if os.name == "nt" and path and not path.lower().endswith(".exe") else path
+
+
 def find_program(name: str) -> str | None:
     """The executable *name* runs, None without one (on Windows ``cpp`` is ``cpp.exe``, ``PreForM.py`` is
     ``PreForM.py.exe``)."""

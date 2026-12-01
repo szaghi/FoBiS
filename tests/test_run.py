@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import os
 from argparse import Namespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from fobis.fobis import run_fobis_run
+from fobis.utils import executable_name
 
 
 def _make_config(
@@ -219,7 +221,10 @@ def test_clean_names_the_removed_program_with_its_directory(echo_project):
     )
     assert _fobis(echo_project, "build").returncode == 0
     result = _fobis(echo_project, "clean")
-    assert "Removing build/echo" in result.stdout and not (echo_project / "build" / "echo").exists()
+    assert (
+        "Removing " + os.path.join("build", executable_name("echo")) in result.stdout
+        and not (echo_project / "build" / executable_name("echo")).exists()
+    )
 
 
 def test_a_failed_compilation_is_reported_once(tmp_path):
