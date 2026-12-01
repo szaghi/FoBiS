@@ -566,7 +566,7 @@ A failed build writes its timings too. The file holds one record per call (`file
 | Change | Recompiled |
 |---|---|
 | A source file | the file, and every file using its modules, directly or not |
-| An included file | the files including it |
+| An included file, in the sources or found outside them | the files including it, and every file using their modules |
 | A `.mod` from outside the project (a `dependon` project, a library), newer than an object | the files using it |
 | The compiler (another path, or another `--version`) | everything, once |
 | The flags | nothing, unless `cflags_heritage = True` |
@@ -694,8 +694,20 @@ the reason of each file in its `left_out` field.
 ## Fortran include files
 
 `include 'kernel.inc'` makes the file depend on `kernel.inc`: changing it recompiles the files including it. Include
-files (extensions `inc`, default `.inc .INC .h .H`) are never compiled; FoBiS finds them in the source directories
-and the `include` directories, and passes their directory to the compiler.
+files (extensions `inc`, default `.inc .INC .h .H`) are never compiled; FoBiS finds them in the source directories,
+and passes their directory to the compiler.
+
+A file outside the sources is looked up in the directory of the file including it, the current directory and the
+`include` directories, and the files it includes in turn. Every one found is watched, because compilers search in
+different orders. `#include "x.h"` is followed in the same way, in C files too; in a preprocessed file (`.F90`) it is the
+file `cpp` opened.
+
+- **Directories given in `cflags` (`-I/opt/x`) are not read** for a Fortran `include`: put them in `include`. Without
+  it, a file the sources include is reported as `unreachable`, one included by a file outside them is not, and an edit
+  of either compiles nothing.
+- **An `#include` under a macro the compiler defines itself** (`#ifdef __GFORTRAN__`, `_OPENMP`) is not seen in a
+  preprocessed file: FoBiS runs `cpp` with the flags of `preproc` only. Add the macro there (`preproc = -D__GFORTRAN__`
+  changes nothing for the compiler), or build with `--force-compile` after an edit.
 
 ## Files named alike
 
@@ -737,7 +749,7 @@ others are the vendors' documented names.
   another C compiler. `openmp`, `coverage` and `profile` add the C compiler's own flag; a build profile adds its C
   flags before `c_cflags`. A shared library needs `-fPIC` in both `cflags` and `c_cflags`.
 - **Dependencies:** a C file is read for its `#include "..."` lines only (every one, whatever `#if` holds it); a
-  project header that changes recompiles it. `#include <...>` headers are the system's. `"sys/clock.h"` is found by
+  header that changes recompiles it, one outside the sources found in an `include` directory too. `#include <...>` headers are the system's. `"sys/clock.h"` is found by
   the end of its path, and the directory it is relative to joins the include path.
 - **Headers:** a `.h` file written in C (a `/* */` comment, `typedef`, `extern`, `#include <...>`) is a C header:
   never compiled, never read as a Fortran include file.
@@ -790,7 +802,7 @@ fobis check --json
 <<< @/examples/output/2-growing/06/check.txt{console}
 
 It scans the sources as `build` would (fetched and test-only dependencies included) and exits 1 on a `use` nothing
-provides, an `include` no source directory holds, or files depending on each other in a cycle. A module found as a
+provides, an `include` found in no source or include directory, or files depending on each other in a cycle. A module found as a
 `.mod` in an include directory, or defined by a `dependon` project, is provided. `fobis build` stops on a cycle with
 the same message (`error: circular dependency: a -> b -> a`). A fast first step in CI: see
 [CI and machine output](./ci).

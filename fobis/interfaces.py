@@ -126,14 +126,14 @@ class InterfaceCutoff:
 
 def changed_itself(pfile: Any, obj_dir: str, force: bool, external_mods: dict[str, float]) -> bool:
     """Whether *pfile* must compile for a reason of its own (not because a file it depends on changed): forced, no
-    object, the source or a file it includes newer than the object, a module from outside the project newer."""
+    object, the source or a file it includes (from outside the sources too) newer than the object, a module from outside the project newer."""
     if force:
         return True
     obj = os.path.join(obj_dir, pfile.obj_name + ".o")
     if not os.path.exists(obj):
         return True
     stamp = os.path.getmtime(obj)
-    if stamp < pfile.timestamp:
+    if stamp < pfile.timestamp or stamp < pfile.external_include_time:
         return True
     stack = list(pfile.pfile_dep or [])
     seen = set()
@@ -142,7 +142,7 @@ def changed_itself(pfile: Any, obj_dir: str, force: bool, external_mods: dict[st
         if id(dep) in seen or not dep.include:
             continue
         seen.add(id(dep))
-        if not os.path.exists(dep.name) or os.path.getmtime(dep.name) > stamp:
+        if not os.path.exists(dep.name) or max(os.path.getmtime(dep.name), dep.external_include_time) > stamp:
             return True
         stack.extend(dep.pfile_dep or [])
     for member in (pfile, *(pfile.pfile_dep_all or [])):

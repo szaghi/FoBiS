@@ -22,7 +22,7 @@ from .Dependency import Dependency
 from .plan import ExternalProcedures
 
 CACHE_FILE = ".fobis-parse-cache.json"
-SCHEMA = 1
+SCHEMA = 2  # 2: `# include "x"` and `include'x'` are read
 
 
 def _stamp(path: str) -> list[int] | None:

@@ -27,6 +27,8 @@ import shutil
 import subprocess
 import sys
 
+from .includes import set_external_includes
+
 
 class CircularDependency(SystemExit):
     """Files depend on each other in a cycle (modules using each other): no compile order exists. Exits with status 1.
@@ -411,6 +413,7 @@ def dependency_hiearchy(builder, pfiles, print_w=None, force_compile=False):
                 modules[module_name.lower()] = fnum
     external_mods: set[str] = set()
     walked: list[str] = []
+    pending_includes = []  # (file, include) pairs that no parsed file satisfies
     # direct dependencies list used after for building indirect (complete) dependencies list
     for parsed_file in pfiles:
         parsed_file.pfile_dep = []
@@ -463,9 +466,7 @@ def dependency_hiearchy(builder, pfiles, print_w=None, force_compile=False):
                     if pfiles[fnum] not in parsed_file.pfile_dep:
                         parsed_file.pfile_dep.append(pfiles[fnum])
                 else:
-                    # outside the sources (an include directory, a library's headers): the preprocessor found it, so
-                    # it is no unresolved dependency; its include directory is already among the flags
-                    dep.external = True
+                    pending_includes.append((parsed_file, dep))
                 continue
             if dep.type == "include":
                 dep.file, fnum = include_is_in(pfiles=pfiles, include=dep.name)
@@ -483,10 +484,9 @@ def dependency_hiearchy(builder, pfiles, print_w=None, force_compile=False):
                         if directory not in builder.dinc:
                             builder.dinc.append(directory)
                 else:
-                    print_wm(
-                        "warning: the file '" + parsed_file.name + "' depends on '" + dep.name + "' that is unreachable"
-                    )
-                    # sys.exit(1)
+                    pending_includes.append((parsed_file, dep))
+    # outside the sources (an include directory, a library's headers): looked up once every include directory is known
+    set_external_includes(pfiles, builder.dinc, pending_includes, print_wm)
     cycles = dependency_cycles(pfiles)
     if cycles:
         for cycle in cycles:

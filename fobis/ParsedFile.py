@@ -148,9 +148,9 @@ __str_use_mod_intrinsic__ = (
 # ``use, intrinsic :: NAME`` (above) is still regex-matched, because that
 # is a *form* — name-agnostic — and cannot fold into a name set.
 __str_include__ = (
-    r"^(\s*|\#)"  # eventual initial white spaces or "#" character
+    r"^(\s*\#?\s*)"  # eventual initial white spaces and "#" character
     + __str_kw_include__  # keyword "include"
-    + r"(\s+)"  # 1 or more white spaces
+    + r"(\s*)"  # eventual white spaces
     + __str_apex__  # character "'" or '"'
     + r"(\s*)"  # eventaul white spaces
     + r"(?P<name>.*)"  # name of included file
@@ -541,6 +541,8 @@ class ParsedFile:
         self.dependencies = None
         self.doctest = None
         self.submodule_ancestor = None
+        self.external_includes = []  # files outside the sources it includes (includes.set_external_includes)
+        self.external_include_time = 0.0  # modification time of the newest of them
         self.external_procedures = None  # plan.ExternalProcedures of a file without modules (parse)
         return
 
@@ -883,6 +885,11 @@ class ParsedFile:
                         for dep in pfile.dependencies
                         if dep.type == "module" and not dep.file
                     )
+            # verifying if a file included from outside the sources changed since (issue #216)
+            if not self.to_compile:
+                newest = max(pfile.external_include_time for pfile in (self, *self.pfile_dep_all))
+                obj = os.path.join(obj_dir, self.obj_name + ".o")
+                self.to_compile = newest > 0.0 and os.path.exists(obj) and newest > os.path.getmtime(obj)
             # verifying if self is up-to-date
             if not self.to_compile:
                 obj = os.path.join(obj_dir, self.obj_name + ".o")

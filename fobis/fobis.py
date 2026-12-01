@@ -2042,7 +2042,7 @@ def _compile_queue(configuration, builder, plan, roots, cliargs=None, pfiles=Non
     optional = [
         p
         for p in plan.nomodlibs
-        if p.c_source or known.get(p.name) != failure_digest(p, builder.compile_command_text(p))
+        if p.c_source or p.name not in known or known[p.name] != failure_digest(p, builder.compile_command_text(p))
     ]
     cutoff = None
     external_mods = None
@@ -2120,8 +2120,11 @@ def build_nomodlibs(configuration, pfiles, builder, plan=None, queue=None):
     unchanged = []
     nomodlibs = []
     for pfile in selected:
-        digest = None if pfile.c_source else failure_digest(pfile, builder.compile_command_text(pfile))
-        if digest is not None and known.get(pfile.name) == digest:
+        if (
+            not pfile.c_source
+            and pfile.name in known
+            and known[pfile.name] == failure_digest(pfile, builder.compile_command_text(pfile))
+        ):
             unchanged.append(pfile.name)
             continue
         if queue is not None:
@@ -2135,8 +2138,8 @@ def build_nomodlibs(configuration, pfiles, builder, plan=None, queue=None):
         else:
             culprit, output = builder.nomodlib_failure or (pfile.name, "")
             failed.append((pfile.name, culprit, output))
-            if digest is not None:
-                remembered[pfile.name] = digest
+            if not pfile.c_source:
+                remembered[pfile.name] = failure_digest(pfile, builder.compile_command_text(pfile))
     if remembered != load_failures(builder.obj_dir):
         save_failures(builder.obj_dir, remembered)
     if failed or unchanged:

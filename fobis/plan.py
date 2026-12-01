@@ -317,15 +317,17 @@ def make_plan(
 
 
 def failure_digest(pfile: Any, command: str) -> str:
-    """Digest of what a failed compile depended on: the command, the file and EVERY file of its closure (its includes
-    and the modules it uses, directly or not: a fixed module must retry the file)."""
+    """Digest of what a failed compile depended on: the command, the file and EVERY file of its closure (its includes,
+    those from outside the sources too, and the modules it uses, directly or not: a fixed module must retry the file)."""
     digest = hashlib.sha256(command.encode())
-    for member in [pfile, *(dep for dep in (pfile.pfile_dep_all or []) if dep is not pfile)]:
+    members = [pfile, *(dep for dep in (pfile.pfile_dep_all or []) if dep is not pfile)]
+    outside = sorted({path for member in members for path in member.external_includes})
+    for path in [*(member.name for member in members), *outside]:
         try:
-            with open(member.name, "rb") as handle:
-                digest.update(member.name.encode() + b"\0" + handle.read())
+            with open(path, "rb") as handle:
+                digest.update(path.encode() + b"\0" + handle.read())
         except OSError:
-            digest.update(member.name.encode() + b"\0missing")
+            digest.update(path.encode() + b"\0missing")
     return digest.hexdigest()
 
 
