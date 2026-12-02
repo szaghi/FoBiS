@@ -180,7 +180,11 @@ def _read_fobos(fobos_path: str):
     """Return the ``Fobos`` object of a fobos file, without depending on the current directory."""
     from .Fobos import Fobos
 
-    return Fobos(argparse.Namespace(fobos=fobos_path, fobos_case_insensitive=False, mode=None, lmodes=False))
+    return Fobos(
+        argparse.Namespace(
+            fobos=fobos_path, fobos_case_insensitive=False, mode=None, lmodes=False, fobos_as_written=True
+        )
+    )
 
 
 # ---------------------------------------------------------------------------

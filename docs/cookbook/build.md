@@ -277,6 +277,28 @@ fobis build --mode release --build-dir /scratch/me/quad    # wins over the mode'
 Shadow builds (`--shadow`, in [Testing](./testing)) and the variants of `fobis assess` keep their objects under
 `.fobis/`, apart from yours.
 
+## Run a fobos from another directory
+
+```bash
+fobis build -f sub/fobos      # run from the directory above sub/
+```
+
+FoBiS never looks for a fobos in another directory: `-f` names one. The paths a mode writes (`src`, `build_dir`,
+`include`, `exclude_dirs`, `lib_dir`, `libs`, `vlibs`, `preprocessor_dir`, `prefix`, a `target` with a directory)
+and those of `[dependencies] deps_dir`, `[test] test_dir`, `[verification] runs_dir`/`references_dir`/`bench_dir`
+and `[lint] baseline` are relative to the directory `fobis` runs in; `dependon`, `path=` dependencies and `[include]`
+paths are relative to the fobos. FoBiS 4.0 makes every path relative to the file it is written in, so each value whose
+meaning would change is reported once:
+
+```text
+warning: fobos sub/fobos [debug] src: "./src" means ./src now and sub/src in FoBiS 4.0 (relative to the fobos): write ../src to keep this meaning, or run from sub/
+```
+
+- **Next to the fobos nothing changes**, with or without `-f`, and nothing is reported.
+- **A file the fobos includes** from another directory is reported too: from 4.0 its paths are relative to its own
+  directory.
+- **`exclude` and a `target` without a directory** name files wherever they lie: not paths.
+
 ## Build and run
 
 ```bash

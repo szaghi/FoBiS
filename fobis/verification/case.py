@@ -245,6 +245,11 @@ def load_settings(fobos: Any) -> Settings:
         settings.references_dir = parser.get("verification", "references_dir", fallback=settings.references_dir).strip()
         settings.bench_dir = parser.get("verification", "bench_dir", fallback=settings.bench_dir).strip()
         settings.setup = parse_setup(parser.get("verification", "setup", fallback=""))
+        resolve = getattr(fobos, "path_value", None)  # relative to the fobos (issue #207)
+        if callable(resolve):
+            for key in ("runs_dir", "references_dir", "bench_dir"):
+                if parser.has_option("verification", key):
+                    setattr(settings, key, resolve("verification", key, getattr(settings, key)))
     return settings
 
 

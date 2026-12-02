@@ -35,6 +35,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import fobos_paths
 from .utils import check_results, executable_name, print_fake, syswork
 
 # ---------------------------------------------------------------------------
@@ -174,6 +175,39 @@ def _merge_into(
                 target.set(section, key, value)
 
 
+def _rebase_included(child: configparser.RawConfigParser, child_path: str, base_path: str, print_w) -> None:
+    """
+    The paths written in an included file are relative to its own directory in FoBiS 4.0 (issue #207), to the including
+    fobos's (``dependon``, ``path=``) or to the current directory (every other key) in 3.x. In 4.0 they are rewritten
+    relative to the top fobos's directory, where the fobos's own paths are relative to; in 3.x each one whose meaning
+    changes is reported.
+    """
+    child_dir, base_dir = os.path.dirname(child_path), os.path.dirname(base_path)
+    if os.path.realpath(child_dir or ".") == os.path.realpath(base_dir or "."):
+        return
+    for section in child.sections():
+        if section == "dependencies":
+            keys = [k for k in child.options(section) if k not in DEPENDENCY_SETTINGS]
+        else:
+            keys = []
+        keys += [k for k in child.options(section) if k in fobos_paths.path_keys(section, included=True)]
+        for key in keys:
+            value = child.get(section, key)
+            if section == "dependencies" and key not in fobos_paths.SECTION_PATH_KEYS["dependencies"]:
+                rebased = fobos_paths.rebase_dependency(value, child_dir, base_dir)
+            else:
+                rebased = fobos_paths.rebase_value(key, value, child_dir, base_dir)
+            if rebased == value:
+                continue
+            if fobos_paths.RELATIVE_TO_FOBOS:
+                child.set(section, key, rebased)
+            elif print_w is not None:
+                print_w(
+                    f'warning: fobos {child_path} [{section}] {key}: "{" ".join(value.split())}" is relative to '
+                    f"{child_dir} in FoBiS 4.0 (the file it is written in): write it relative to {child_dir}"
+                )
+
+
 def _resolve_includes(
     parser: configparser.RawConfigParser,
     base_path: str,
@@ -268,6 +302,7 @@ def _resolve_includes(
             # Recurse into the child *before* merging it, so deeply-nested
             # includes are absorbed into ``child`` first.
             _expand(child, expanded, visited | {real}, depth + 1)
+            _rebase_included(child, expanded, file_path, print_w)
             _merge_into(collective, child, child_wins=True)
         # Drop the directive — it has no runtime semantics — then overlay
         # the sibling-collective into the parent with parent-wins.
@@ -790,6 +825,10 @@ class Fobos:
         self.fobos = None
         self.mode = None
         self.local_variables = {}
+        self._path_warnings: set[tuple[str, str]] = set()
+        # a fobos read for its facts by a caller that resolves its paths itself (another project of an ecosystem, a
+        # dependency of the tree): its values as written, never reported
+        self._as_written = bool(getattr(cliargs, "fobos_as_written", False))
         if cliargs.fobos:
             filename = cliargs.fobos
         else:
@@ -1157,6 +1196,8 @@ class Fobos:
                         cliargs.jobs = int(item[1])
                     continue
                 if item[0] in cliargs_dict:
+                    if item[0] in fobos_paths.MODE_PATH_KEYS or item[0] in fobos_paths.NAMED_FILE_KEYS:
+                        item = (item[0], self.path_value(self.mode, item[0], item[1]))
                     if isinstance(cliargs_dict[item[0]], bool):
                         setattr(cliargs, item[0], self.fobos.getboolean(self.mode, item[0]))
                     elif isinstance(cliargs_dict[item[0]], int):
@@ -1172,6 +1213,28 @@ class Fobos:
                     else:
                         setattr(cliargs, item[0], item[1])
         return
+
+    def path_value(self, section: str, key: str, value: str) -> str:
+        """
+        The value of a path key of this fobos (`fobos_paths`), as the current directory sees it: relative to the fobos's
+        directory under the 4.0 rule, as written under the 3.x one, which reports once per key a value whose meaning
+        changes in 4.0 (fobis run elsewhere than its fobos, with ``-f DIR/fobos``).
+        """
+        if self._as_written:
+            return value
+        here = os.path.dirname(self.filename or "")
+        rebased = fobos_paths.rebase_value(key, value, here)
+        if rebased == value or fobos_paths.RELATIVE_TO_FOBOS:
+            return rebased
+        if (section, key) not in self._path_warnings:
+            self._path_warnings.add((section, key))
+            written = " ".join(value.split())
+            keep = " ".join(fobos_paths.rebase(word, "", here) for word in value.split())
+            self.print_w(
+                f'warning: fobos {self.filename} [{section}] {key}: "{written}" means {written} now and {rebased} in '
+                f"FoBiS 4.0 (relative to the fobos): write {keep} to keep this meaning, or run from {here}/"
+            )
+        return value
 
     def _from_fobos_dir(self, path: str) -> str:
         """A relative path written in this fobos, made relative to the current directory: it is relative to the
@@ -1768,7 +1831,9 @@ class Fobos:
         """
         if self.fobos and self.fobos.has_section("dependencies"):
             if self.fobos.has_option("dependencies", "deps_dir"):
-                return self.fobos.get("dependencies", "deps_dir").strip()
+                return self.path_value("dependencies", "deps_dir", self.fobos.get("dependencies", "deps_dir").strip())
+        if self.fobos and fobos_paths.RELATIVE_TO_FOBOS and not self._as_written:  # next to the fobos, as a written one
+            return fobos_paths.rebase(default, os.path.dirname(self.filename or ""))
         return default
 
     # ------------------------------------------------------------------
@@ -2176,6 +2241,8 @@ class Fobos:
                 name = section[len(prefix) :]
                 target_dict: dict[str, Any] = {"name": name}
                 for key, value in self.fobos.items(section):
+                    if key in fobos_paths.MODE_PATH_KEYS or key in fobos_paths.NAMED_FILE_KEYS:
+                        value = self.path_value(section, key, value)
                     if key == "source":
                         target_dict["source"] = value.strip()
                     elif key == "output":
@@ -2271,6 +2338,7 @@ class Fobos:
                         fobos=fobos_file,
                         fobos_case_insensitive=False,
                         mode=None,
+                        fobos_as_written=True,
                     )
                     child_fobos = Fobos(cliargs=dummy_args, print_n=self.print_n, print_w=self.print_w)
                     child_version = child_fobos.get_version() or version
@@ -2412,11 +2480,15 @@ class Fobos:
             "launcher": "",
             "jobs": 1,
         }
+        if fobos_paths.RELATIVE_TO_FOBOS and self.fobos and not self._as_written:  # not written: next to the fobos
+            config["test_dir"] = fobos_paths.rebase(config["test_dir"], os.path.dirname(self.filename or ""))
         if not self.fobos or not self.fobos.has_section("test"):
             return config
         for key in ("test_dir", "suite", "compiler", "cflags", "launcher"):
             if self.fobos.has_option("test", key):
                 config[key] = self.fobos.get("test", key).strip()
+        if self.fobos.has_option("test", "test_dir"):
+            config["test_dir"] = self.path_value("test", "test_dir", config["test_dir"])
         if self.fobos.has_option("test", "timeout"):
             with contextlib.suppress(ValueError):
                 config["timeout"] = int(self.fobos.get("test", "timeout"))
@@ -2442,7 +2514,7 @@ class Fobos:
             if self.fobos.has_option("lint", key):
                 config[key] = self.fobos.get("lint", key).replace(",", " ").split()
         if self.fobos.has_option("lint", "baseline"):
-            config["baseline"] = self.fobos.get("lint", "baseline").strip()
+            config["baseline"] = self.path_value("lint", "baseline", self.fobos.get("lint", "baseline").strip())
         return config
 
     def rules_list(self, quiet: bool = False, exit_after: bool = True) -> None:
