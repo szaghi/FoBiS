@@ -4,8 +4,8 @@ A `fobos` file is the project's build configuration, in INI syntax: one section 
 plus the special sections below. `fobis` reads `./fobos`, or the file given with `-f`/`--fobos`. A mode key has the
 name of a command-line option without the leading `--` and with underscores (`--build-dir` is `build_dir`); a key
 FoBiS does not know is ignored without a warning, so check the spelling against [every mode key](#every-mode-key).
-A value runs to the end of the line: a `;` or `#` after it is part of the value, and FoBiS warns about it; from FoBiS
-4.0 a ` ;` or ` #` starts a comment, except in the shell commands (`[rule-*]`, `setup`, `check`).
+A ` ;` or ` #` after a value starts a comment, except in the shell commands (`[rule-*]` sections, `setup`, `check`),
+which keep the whole line.
 
 How to write one, with examples: [Building](/cookbook/build#write-a-fobos).
 

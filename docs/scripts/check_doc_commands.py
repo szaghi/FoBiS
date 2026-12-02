@@ -180,25 +180,6 @@ def fobos_snippets(text: str) -> Iterator[tuple[int, str, str]]:
         yield from _ini_keys(block)
 
 
-def inline_comments(text: str) -> Iterator[tuple[int, str]]:
-    """``(line, key)`` for every value of the ini blocks holding an inline ``;``/``#`` comment: a fobos keeps it in
-    the value. Shell commands (``[rule-*]`` sections, ``fobis.Fobos.SHELL_KEYS``) are skipped, as FoBiS does."""
-    from fobis.Fobos import _INLINE_COMMENT, SHELL_KEYS
-
-    for block in ini_blocks(text):
-        section = ""
-        for number, line in block:
-            head = _SECTION.match(line.strip())
-            if head:
-                section = head.group(1).strip()
-                continue
-            key = _INI_KEY.match(line)
-            if not key or section.startswith("rule-") or key.group(1) in SHELL_KEYS:
-                continue
-            if _INLINE_COMMENT.search(line.partition("=")[2]):
-                yield number, key.group(1)
-
-
 def _ini_keys(block: list[tuple[int, str]]) -> Iterator[tuple[int, str, str]]:
     first = next((line.strip() for _, line in block if line.strip()), "")
     if first[:1] in "#;" and re.search(r"\.lock|config\.ini", first):
@@ -256,8 +237,6 @@ def problems(docs: Path = DOCS) -> list[Problem]:
                 rule_id = rule_id[0] or rule_id[1]
                 if rule_id not in rules:
                     found.append(Problem(relative, number, rule_id, "no such lint rule"))
-        for number, key in inline_comments(text):
-            found.append(Problem(relative, number, key, "inline comment: a fobos keeps it in the value"))
         for number, section, key in fobos_snippets(text):
             is_mode = section.startswith("mode:") or not OTHER_SECTIONS.fullmatch(section)
             base, _, qualifier = key.partition(".")

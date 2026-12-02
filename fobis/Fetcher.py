@@ -214,9 +214,10 @@ class Fetcher:
         build_dirs: list[str] = []
         fobos_file = os.path.join(dep_dir, "fobos")
         if os.path.isfile(fobos_file):
-            config = configparser.RawConfigParser(strict=False)
+            from .Fobos import read_config
+
             try:
-                config.read(fobos_file)
+                config = read_config(fobos_file, case_insensitive=True, strict=False)
             except configparser.Error:
                 config = configparser.RawConfigParser()
             if config.has_option("dependencies", "deps_dir"):

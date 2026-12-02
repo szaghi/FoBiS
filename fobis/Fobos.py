@@ -295,10 +295,7 @@ def _resolve_includes(
                 trail = " -> ".join([*visited, real])
                 _emit(f"Error: include cycle detected: {trail}.")
                 sys.exit(1)
-            child = configparser.RawConfigParser()
-            if not case_insensitive:
-                child.optionxform = str
-            child.read(expanded)
+            child = read_config(expanded, case_insensitive=case_insensitive)
             # Recurse into the child *before* merging it, so deeply-nested
             # includes are absorbed into ``child`` first.
             _expand(child, expanded, visited | {real}, depth + 1)
@@ -704,7 +701,6 @@ def render_tree(nodes: list[DepNode], prefix: str = "") -> str:
     return "\n".join(l for l in lines if l)
 
 
-_INLINE_COMMENT = re.compile(r"\s[;#]")
 # values that are shell commands: there ` ; ` separates commands and ` #` is a shell comment, both on purpose
 # qualified mode keys, ``name.qualifier`` (issue #206 step 9): a compiler family or an operating system
 KEY_COMPILERS = (
@@ -769,23 +765,32 @@ def link_words(text: str) -> list[str]:
 SHELL_KEYS = frozenset({"setup", "check"})  # [scheduler]/[verification] setup, [ecosystem] check: run by bash
 
 
-def inline_comments(config: configparser.RawConfigParser) -> list[tuple[str, str, str]]:
+def read_config(
+    filename: str,
+    case_insensitive: bool = False,
+    strict: bool = True,
+    encoding: str | None = None,
+    parser_class: type = configparser.RawConfigParser,
+    **options: Any,
+) -> configparser.RawConfigParser:
     """
-    Return ``(section, key, text)`` for every value holding what looks like an inline comment.
-
-    A fobos keeps an inline ``; comment`` or ``# comment`` in the value (no ``inline_comment_prefixes``), so
-    ``utils = path=../utils ; mine`` names a directory that does not exist. Shell commands are skipped: the
-    ``[rule-*]`` sections and the ``SHELL_KEYS``.
+    Read a fobos (or the user configuration): `` ;`` and `` #`` (after a blank) start an inline comment in every value
+    (FoBiS 4.0, issue #208), except in the shell commands, where they mean what the shell says: the ``[rule-*]``
+    sections and the `SHELL_KEYS`, read as written.
     """
-    found = []
-    for section in config.sections():
-        if section.startswith("rule-"):
-            continue
-        for key, value in config.items(section, raw=True):
-            match = _INLINE_COMMENT.search(value or "")
-            if match and key not in SHELL_KEYS:
-                found.append((section, key, value[match.start() :].strip()))
-    return found
+    parsers = []
+    for prefixes in ((";", "#"), None):
+        parser = parser_class(strict=strict, inline_comment_prefixes=prefixes, **options)
+        if not case_insensitive:
+            parser.optionxform = str
+        parser.read(filename, encoding=encoding)
+        parsers.append(parser)
+    stripped, raw = parsers
+    for section in raw.sections():
+        for key, value in raw.items(section, raw=True):
+            if section.startswith("rule-") or key in SHELL_KEYS:
+                stripped.set(section, key, value)
+    return stripped
 
 
 # keys of [dependencies] that are settings, not dependencies
@@ -839,10 +844,7 @@ class Fobos:
         if getattr(cliargs, "which", "") == "install" and getattr(cliargs, "repo", None):
             return
         if os.path.exists(filename):
-            self.fobos = configparser.RawConfigParser()
-            if not cliargs.fobos_case_insensitive:
-                self.fobos.optionxform = str  # case sensitive
-            self.fobos.read(filename)
+            self.fobos = read_config(filename, case_insensitive=cliargs.fobos_case_insensitive)
             # Resolve [include] directives before any downstream processing.
             # No-op for fobos files without an [include] section.
             _resolve_includes(
@@ -851,12 +853,6 @@ class Fobos:
                 print_w=self.print_w,
                 case_insensitive=cliargs.fobos_case_insensitive,
             )
-            for section, key, text in inline_comments(self.fobos):
-                shown = text if len(text) <= 40 else text[:37] + "..."
-                self.print_w(
-                    f'warning: fobos [{section}] {key}: "{shown}" is part of the value, and a comment from FoBiS 4.0: '
-                    "put the comment on a line of its own"
-                )
             self._set_cliargs(cliargs=cliargs)
         return
 

@@ -230,9 +230,10 @@ def read_manifests(root: str) -> dict[str, str]:
     facts = {"name": "", "description": "", "license": "", "version": ""}
     fobos = os.path.join(root, "fobos")
     if os.path.isfile(fobos):
-        config = configparser.RawConfigParser(strict=False)
+        from ..Fobos import read_config
+
         try:
-            config.read(fobos, encoding="utf-8")
+            config = read_config(fobos, case_insensitive=True, strict=False, encoding="utf-8")
         except configparser.Error:
             config = None
         if config is not None and config.has_section("project"):

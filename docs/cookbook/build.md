@@ -129,10 +129,11 @@ fobis build -f fobos.intel      # a fobos with another name or path
 - **A misspelt key is ignored without a warning.** Check it with `fobis introspect --buildoptions` (below).
 - **`cflags` must hold `-c`**: a mode writing `cflags = -O2` compiles and links each file, and the build fails at
   the first module. A mode without `cflags` gets `-c`.
-- **Comments go on lines of their own**, starting with `;` or `#`. A comment after a value is part of the value:
-  `compiler = gnu ; laptop` names a compiler `gnu ; laptop`. FoBiS warns when a value holds ` ;` or ` #`, except in
-  the shell commands run by bash: `[rule-*]` sections and the `setup` and `check` keys. From FoBiS 4.0 ` ;` and ` #`
-  start a comment in every other value. The same holds for the [user configuration](/reference/configuration).
+- **Comments** start with `;` or `#`, on a line of their own or after a value, after a blank: `compiler = gnu ;
+  laptop` is `gnu`. Not in the shell commands run by bash, where `;` and `#` mean what the shell says: the `[rule-*]`
+  sections and the `setup` and `check` keys keep the whole line. A `;` or `#` with no blank before it is part of the
+  value (`-gen-interfaces#-fpe-all=0`). The same holds for the [user configuration](/reference/configuration).
+  (Before FoBiS 4.0 an inline comment was part of the value.)
 - **Values span lines** when the next lines are indented (a long `modes` list, several `src` directories).
 - **Key names are case-sensitive.** `--fci` makes them case-insensitive (values stay as written).
 - **Which section is used:** `--mode NAME` needs a `[modes]` section listing NAME. Without `[modes]` only

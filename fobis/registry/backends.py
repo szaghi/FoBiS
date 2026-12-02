@@ -238,9 +238,10 @@ def install_fobis(
 def _has_dependencies(fobos: str) -> bool:
     import configparser
 
-    config = configparser.RawConfigParser(strict=False)
+    from ..Fobos import read_config
+
     try:
-        config.read(fobos, encoding="utf-8")
+        config = read_config(fobos, case_insensitive=True, strict=False, encoding="utf-8")
     except configparser.Error:
         return False
     return config.has_section("dependencies") and any(

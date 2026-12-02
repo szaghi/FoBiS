@@ -353,7 +353,7 @@ fobis rule --is-float128-kind-supported             # also --is-ascii-kind-suppo
 
 <<< @/examples/output/2-growing/05/float128.txt{console}
 
-- **The answer is alone on stdout:** notices and warnings (an inline comment in a value, say) go to stderr.
+- **The answer is alone on stdout:** notices and warnings (an unknown feature, say) go to stderr.
 - **`--get`** prints an empty line for a key the mode does not set; without `--mode` it reads the default mode (the
   first of `[modes]`).
 - **The kind checks** compile and run a small program with the mode's compiler, in its build directory.

@@ -87,11 +87,10 @@ def _load_fobos_for_completion(ctx: typer.Context) -> configparser.RawConfigPars
     if not os.path.exists(fobos_path):
         return None
     case_insensitive = bool(ctx.params.get("fobos_case_insensitive"))
-    cp = configparser.RawConfigParser()
-    if not case_insensitive:
-        cp.optionxform = str
+    from ..Fobos import read_config
+
     try:
-        cp.read(fobos_path)
+        cp = read_config(fobos_path, case_insensitive=case_insensitive)
     except Exception:
         return None
     try:

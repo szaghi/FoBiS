@@ -169,15 +169,14 @@ def test_a_query_or_a_makefile_export_records_nothing(projects):
 
 
 def test_the_answer_of_a_query_is_alone_on_stdout(projects):
-    """A warning of the fobos (an inline comment in a value) is on stderr when stdout is the answer, and a query that
-    fails stops the build with its message."""
+    """A warning of the fobos (an unknown feature) is on stderr when stdout is the answer."""
     lib, _ = projects
     fobos = lib / "fobos"
-    fobos.write_text(fobos.read_text().replace("cflags = -c\n", "cflags = -c ; compile only\n"))
+    fobos.write_text(fobos.read_text().replace("cflags = -c\n", "cflags = -c\nfeatures = nosuch\n"))
     for args, answer in ((["--get", "build_dir"], "./build/"), (["--get-output-name"], "build/libm.a")):
         result = _fobis(lib, "rule", *args)
         assert result.returncode == 0 and os.path.normpath(result.stdout.strip()) == os.path.normpath(answer)
-        assert "is part of the value" in result.stderr
+        assert "unknown feature 'nosuch'" in result.stderr
 
 
 def test_a_failed_query_stops_the_build(monkeypatch, capsys):

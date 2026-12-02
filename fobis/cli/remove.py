@@ -7,7 +7,6 @@ writes a deps config without it, so the build no longer uses it.
 
 from __future__ import annotations
 
-import configparser
 import json
 import os
 from typing import Annotated
@@ -40,8 +39,9 @@ def cmd_remove(
     name = name.lower()
     if name in DEPENDENCY_SETTINGS:
         _fail(f"{name} is a setting of [dependencies], not a dependency")
-    config = configparser.RawConfigParser(strict=False)
-    config.read(fobos, encoding="utf-8")
+    from ..Fobos import read_config
+
+    config = read_config(fobos, case_insensitive=True, strict=False, encoding="utf-8")
     spec = config.get(SECTION, name, fallback=None) if config.has_section(SECTION) else None
     if spec is None or not remove_entry(fobos, name):
         _fail(f"{fobos} has no dependency {name}")

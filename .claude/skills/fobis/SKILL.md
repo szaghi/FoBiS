@@ -600,7 +600,7 @@ The `fetch` command pulls GitHub-hosted Fortran libraries declared in `[dependen
 deps_dir = .fobis_deps
 
 penf     = https://github.com/szaghi/PENF :: tag=v1.5.0
-; user/repo shorthand (no inline comments: fobos keeps them in the value)
+; user/repo shorthand (an inline ` ;` comment is a comment from FoBiS 4.0)
 stdlib   = fortran-lang/stdlib :: semver=^0.5 :: use=fobos :: mode=gnu
 jsonfort = https://github.com/jacobwilliams/json-fortran :: branch=main :: use=fobos
 ```

@@ -544,7 +544,6 @@ def _resolve_transitive(configuration, fetcher, deps, print_n, print_w):
       ``(deps, resolved, required_by)``: the dependencies to fetch (the project's, then the transitive ones as
       ``URL :: semver=...``), the tag selected per name, and the requirers of each transitive one
     """
-    import configparser
 
     from .Fobos import DEPENDENCY_SETTINGS
     from .registry.index import normalise_source
@@ -583,8 +582,9 @@ def _resolve_transitive(configuration, fetcher, deps, print_n, print_w):
         )  # fmt: skip
         if not commit:
             return []
-        config = configparser.RawConfigParser(strict=False)
-        config.read(os.path.join(dep_dir, "fobos"), encoding="utf-8")
+        from .Fobos import read_config
+
+        config = read_config(os.path.join(dep_dir, "fobos"), case_insensitive=True, strict=False, encoding="utf-8")
         if not config.has_section("dependencies"):
             return []
         found = []

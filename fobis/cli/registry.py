@@ -43,8 +43,10 @@ class _FobosIndexes:
         self.filename = filename
         self.fobos = configparser.RawConfigParser(strict=False)
         if os.path.isfile(filename):
+            from ..Fobos import read_config
+
             try:
-                self.fobos.read(filename, encoding="utf-8")
+                self.fobos = read_config(filename, case_insensitive=True, strict=False, encoding="utf-8")
             except configparser.Error as error:
                 _fail(f"{filename}: {error}")
 

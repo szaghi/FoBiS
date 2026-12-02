@@ -67,8 +67,7 @@ fobis ecosystem remove FiNeR                # the repository itself is not touch
   that still depend on the one removed: it becomes an external dependency for them.
 - **Your comments survive.** `add` and `remove` rewrite only the `projects` key (creating the section or the file when
   missing), atomically; long lists wrap onto continuation lines.
-- **No inline comments** in the configuration: `FLAP ; the parser` registers `;`, `the` and `parser` as projects.
-  FoBiS warns about such a value on standard error; put the comment on a line of its own.
+- **Comments** in the configuration: `FLAP ; the parser` registers FLAP (an inline comment, after a blank).
 - **Two registered directories with the same name:** the second is ignored, with a warning.
 
 ## The graph and the release order
