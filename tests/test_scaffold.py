@@ -1664,3 +1664,104 @@ def test_installer_rendered_script_is_valid_bash(tmp_path):
     assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0
     out = subprocess.run(["bash", str(script), "--version"], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "install.sh 2"
+
+
+def _installer(tmp_path, installer, rest=""):
+    """get_installer_config of a fobos with these [installer] lines."""
+    from argparse import Namespace
+
+    from fobis.Fobos import Fobos
+
+    (tmp_path / "fobos").write_text(f"[project]\nname = demo\n\n{rest}\n[installer]\n{installer}\n")
+    args = Namespace(
+        fobos=str(tmp_path / "fobos"), fobos_case_insensitive=False, mode=None, lmodes=False, which="scaffold"
+    )
+    messages = []
+    fobos = Fobos(cliargs=args, print_w=messages.append)
+    return fobos, messages
+
+
+_VARSETS = """[varsets]
+default = gcc linux
+
+[common-variables]
+$BASE = SDL3 $LAST
+
+[varset:gcc]
+$LAST = stdc++
+
+[varset:linux]
+$LIBS = figure_native $BASE dl
+
+[varset:macos]
+$LIBS  = figure_native $BASE
+$FLAGS = -framework Cocoa
+         -framework IOKit
+"""
+
+
+def test_installer_link_is_resolved_per_system(tmp_path):
+    """link names fobos variables: each system's varset overlays the default ones (the platform's default replaced), a bare
+    name is a library, a framework one word; a system that defines none of them is not supported (?)."""
+    fobos, _ = _installer(tmp_path, "link = $LIBS", _VARSETS.replace("default = gcc linux", "default = gcc"))
+    assert fobos.get_installer_config()["link_windows"] == "?"  # neither a varset of its own nor a default $LIBS
+    fobos, _ = _installer(tmp_path, "link = $LIBS -pthread lib/x.a", _VARSETS)
+    config = fobos.get_installer_config()
+    assert config["link_linux"] == "-lfigure_native -lSDL3 -lstdc++ -ldl -pthread lib/x.a"
+    assert config["link_macos"] == "-lfigure_native -lSDL3 -lstdc++ -pthread lib/x.a"
+    assert config["link_windows"] == config["link_linux"]  # no varset of its own: the default ones
+    assert [config["varset_" + s] for s in ("linux", "macos", "windows")] == ["", "gcc,macos", ""]
+    fobos, _ = _installer(tmp_path, "link = $FLAGS", _VARSETS.replace("$LAST = stdc++", "$LAST = stdc++\n$FLAGS ="))
+    assert fobos.get_installer_config()["link_macos"] == "-Wl,-framework,Cocoa -Wl,-framework,IOKit"
+    values = get_project_vars(fobos=fobos)
+    assert values["INSTALLER_LINK_MACOS"] == "-Wl,-framework,Cocoa -Wl,-framework,IOKit"
+    assert values["INSTALLER_VARSET_MACOS"] == "gcc,macos" and values["INSTALLER_CMAKE"] == "false"
+
+
+@pytest.mark.parametrize(
+    ("installer", "rest", "message"),
+    [
+        ("cmake = maybe", "", "cmake = maybe: true or false"),
+        ("link = $NOWHERE", "", "$NOWHERE is not defined on linux"),
+        ("link = $LIBS $FLAGS", _VARSETS, "$FLAGS is not defined on linux"),
+        ("link = $LOOP", "[common-variables]\n$LOOP = a $LOOP\n", "$LOOP is not defined"),
+        ("link = -framework", "", "-framework without a name"),
+        ("link = -L'a", "", "quotes"),
+        ("rpath = x", "", "unknown key"),
+    ],
+)
+def test_installer_declaration_errors(tmp_path, installer, rest, message):
+    fobos, messages = _installer(tmp_path, installer, rest)
+    with pytest.raises(SystemExit) as stop:
+        fobos.get_installer_config()
+    assert stop.value.code == 2 and any(message in m for m in messages), messages
+
+
+def test_status_shows_the_installer_keys(tmp_path):
+    """scaffold status prints the [installer] values (GH #217), not drift; nothing without the section."""
+    _installer(tmp_path, "mode_gnu = demo-gnu\nlibs = lib/a.a\n  lib/b.a")
+    s, messages = _make_scaffolder(tmp_path)
+    s.config = _scaffold_config(tmp_path)
+    s.status(files_glob="scripts/*")
+    assert "  INSTALLER mode_gnu = demo-gnu; libs = lib/a.a lib/b.a" in messages
+    messages.clear()
+    s.status(files_glob="docs/*")
+    assert not any("INSTALLER" in m for m in messages)
+    s.config = {}
+    s.status()
+    assert not any("INSTALLER" in m for m in messages)
+
+
+def test_installer_script_renders_every_key(tmp_path):
+    """Every [installer] value reaches scripts/install.sh: none of its placeholders is left, for any key."""
+    from fobis.Fobos import Fobos
+
+    fobos, _ = _installer(
+        tmp_path, "link = $LIBS\nfflags_intel = -fpscomp logicals\nrequires = hdf5 >= 1.14\ncmake = TRUE", _VARSETS
+    )
+    values = get_project_vars(fobos=fobos)
+    assert all("INSTALLER_" + key.upper() in values for key in Fobos._INSTALLER_KEYS if key != "link")
+    s, _ = _make_scaffolder(tmp_path, values)
+    text = s._get_canonical(s.manifest["scripts/install.sh"])
+    assert "{{" not in text and "FFLAGS_INTEL='-fpscomp logicals'" in text and "REQUIRES='hdf5 >= 1.14'" in text
+    assert "LINK='-lfigure_native -lSDL3 -lstdc++' VARSETS='gcc,macos'" in text and "CMAKE_PACKAGE='true'" in text

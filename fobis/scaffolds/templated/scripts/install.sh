@@ -49,6 +49,18 @@ PKGCONFIG='{{INSTALLER_PKGCONFIG}}'     # true: write <name>.pc
 MAKE_LIB='{{INSTALLER_MAKE_LIB}}'       # make builds without an install target: where the libraries and modules are
 MAKE_MOD='{{INSTALLER_MAKE_MOD}}'
 HEADERS='{{INSTALLER_HEADERS}}'         # files (globs) the project's users include: installed next to the modules
+LIBS='{{INSTALLER_LIBS}}'               # more libraries (globs), installed next to the project's
+REQUIRES='{{INSTALLER_REQUIRES}}'       # the pkg-config packages the library needs
+SHARE_FILES='{{INSTALLER_SHARE}}'       # files and directories (globs) installed under share/
+CMAKE_PACKAGE='{{INSTALLER_CMAKE}}'     # true: write a CMake package
+FFLAGS_GNU='{{INSTALLER_FFLAGS_GNU}}'   # what a user's compile needs, per compiler family
+FFLAGS_INTEL='{{INSTALLER_FFLAGS_INTEL}}'
+FFLAGS_NVIDIA='{{INSTALLER_FFLAGS_NVIDIA}}'
+case $(uname -s) in                     # per system: what a user's link needs, the fobos varsets of a fobis build
+  Darwin)               LINK='{{INSTALLER_LINK_MACOS}}' VARSETS='{{INSTALLER_VARSET_MACOS}}' ;;
+  MINGW*|MSYS*|CYGWIN*) LINK='{{INSTALLER_LINK_WINDOWS}}' VARSETS='{{INSTALLER_VARSET_WINDOWS}}' ;;
+  *)                    LINK='{{INSTALLER_LINK_LINUX}}' VARSETS='{{INSTALLER_VARSET_LINUX}}' ;;
+esac
 
 # ---- messages -------------------------------------------------------------------------------------------------------
 if [ -t 2 ]; then
@@ -279,6 +291,13 @@ if [ "$need_fobis" = 1 ] && ! command -v fobis > /dev/null; then
     PATH="$venv/bin:$PATH"
   fi
 fi
+[ "$LINK" != '?' ] || die "$NAME does not say what to link on this system ([installer] link)"
+case $FAMILY in
+  gnu)    FFLAGS=$FFLAGS_GNU ;;
+  intel)  FFLAGS=$FFLAGS_INTEL ;;
+  nvidia) FFLAGS=$FFLAGS_NVIDIA ;;
+  *)      FFLAGS='' ;;
+esac
 MODE=''
 if [ "$BUILD" = fobis ]; then
   case $FAMILY in
@@ -332,7 +351,8 @@ case $BUILD in
   fobis)
     fobis build --lmodes 2> /dev/null | grep -qw -- "$MODE" \
       || die "the fobos has no mode $MODE (set [installer] mode_$FAMILY to one of: fobis build --lmodes)"
-    run fobis build --mode "$MODE" --fc "$FC_USED" --track-build || die "fobis build failed"
+    run fobis build --mode "$MODE" ${VARSETS:+--varset "$VARSETS"} --fc "$FC_USED" --track-build \
+      || die "fobis build failed"
     run fobis install --mode "$MODE" --prefix "$ROOT" --lib "$LIBDIR" --include "$INCDIR" || die "fobis install failed"
     ;;
   fpm)
@@ -375,82 +395,191 @@ while IFS= read -r f; do
   fi
 done < "$WORK/texts"
 
-# ---- stage 5b: the header files ---------------------------------------------------------------------------------------
-# a build that does not install them itself (FoBiS, fpm and make install modules only) gets them in every directory it
-# installed module files in, so the -I of the pkg-config file finds them
+# ---- stage 5b: the project's other files: headers, libraries, data ----------------------------------------------------
+# the files of the sources matching the patterns of an [installer] key, one per line; a pattern matching nothing is an
+# error, or skipped with "optional" (but all of them): matches KEY PATTERNS [optional]
+matches() {
+  local pattern f found any=0 patterns
+  read -r -a patterns <<< "$2"   # split on blanks; the globs are expanded below, in the sources
+  for pattern in "${patterns[@]}"; do
+    found=0
+    for f in $pattern; do
+      if [ -e "$f" ]; then found=1; any=1; printf '%s\n' "$f"; fi
+    done
+    [ "$found" = 1 ] || [ "${3:-}" = optional ] || die "[installer] $1: $pattern matches no file of the sources"
+  done
+  [ "$any" = 1 ] || die "[installer] $1: $2 matches no file of the sources"
+}
+staged > "$WORK/new"
+installed() { awk -F/ -v b="${1##*/}" '$NF == b {found = 1} END {exit !found}' "$WORK/new"; }   # by the build itself
+# a build that does not install the headers itself (FoBiS, fpm and make install modules only) gets them in every
+# directory it installed module files in, so the -I of the pkg-config file finds them
 if [ -n "$HEADERS" ]; then
-  staged > "$WORK/new"
   moddirs=$(grep -E '\.s?mod$' "$WORK/new" | sed -e '/\//!s|.*|.|' -e 's|/[^/]*$||' | sort -u)
   [ -n "$moddirs" ] || die "[installer] headers: the build installed no module file to put them next to"
-  read -r -a patterns <<< "$HEADERS"   # split on blanks; the globs are expanded below, in the sources
-  for pattern in "${patterns[@]}"; do
-    matched=0
-    for f in $pattern; do
-      [ -f "$f" ] || continue
-      matched=1
-      awk -F/ -v b="${f##*/}" '$NF == b {found = 1} END {exit !found}' "$WORK/new" && continue   # the build installed it
-      for d in $moddirs; do cp "$f" "$ROOT/$d/" || die "installing $f failed"; done
-    done
-    [ "$matched" = 1 ] || die "[installer] headers: $pattern matches no file of the sources"
-  done
+  matches headers "$HEADERS" > "$WORK/matches"
+  while IFS= read -r f; do
+    if [ ! -f "$f" ] || installed "$f"; then continue; fi
+    for d in $moddirs; do cp "$f" "$ROOT/$d/" || die "installing $f failed"; done
+  done < "$WORK/matches"
+fi
+# the libraries of a pre rule (some exist on one system only)
+if [ -n "$LIBS" ]; then
+  matches libs "$LIBS" optional > "$WORK/matches"
+  mkdir -p "$ROOT/$LIBDIR"
+  while IFS= read -r f; do
+    if [ ! -f "$f" ] || installed "$f"; then continue; fi
+    cp -P "$f" "$ROOT/$LIBDIR/" || die "installing $f failed"
+  done < "$WORK/matches"
+fi
+# the data files, each under its own name
+if [ -n "$SHARE_FILES" ]; then
+  data="$ROOT/share/$LOWER_NAME/$FC_TAG"
+  matches share "$SHARE_FILES" > "$WORK/matches"
+  mkdir -p "$data"
+  while IFS= read -r f; do
+    f=${f%/}
+    if [ -e "$data/${f##*/}" ] || [ "${f##*/}" = manifest ]; then
+      die "[installer] share: $f: another file is installed as share/$LOWER_NAME/$FC_TAG/${f##*/}"
+    fi
+    cp -R -P "$f" "$data/" || die "installing $f failed"
+  done < "$WORK/matches"
 fi
 
-# ---- stage 6: pkg-config --------------------------------------------------------------------------------------------
+# ---- stage 6: pkg-config and CMake ------------------------------------------------------------------------------------
 staged > "$WORK/new"
-if [ "$PKGCONFIG" = true ]; then
+libdirs=''; incdirs=''; libs=''; first=''
+collect() { # where the build put the libraries and the modules (fpm ignores --includedir for modules; CMake projects
+  # install them in subdirectories of their own): every such directory (libdirs, incdirs), and the libraries in link
+  # order (libs: -l options)
+  local f d l a b names sorted word
+  grep -E '(^|/)lib[^/]*\.(a|so[.0-9]*|dylib)$' "$WORK/new" | grep -v "^share/" | sort -u > "$WORK/libs" || true
+  grep -E '\.s?mod$' "$WORK/new" | sort -u > "$WORK/mods" || true
+  while IFS= read -r f; do
+    d=$(dirname "$f"); case " $libdirs " in *" $d "*) ;; *) libdirs="$libdirs $d" ;; esac
+    l=$(basename "$f"); l=${l#lib}; l=${l%%.*}
+    case " $first $libs " in *" -l$l "*) continue ;; esac
+    if [ "$(printf '%s' "$l" | tr '[:upper:]' '[:lower:]')" = "$LOWER_NAME" ]; then first="-l$l"; else libs="$libs -l$l"; fi
+  done < "$WORK/libs"
+  while IFS= read -r f; do
+    d=$(dirname "$f"); case " $incdirs " in *" $d "*) ;; *) incdirs="$incdirs $d" ;; esac
+  done < "$WORK/mods"
+  # static archives must come before the ones they need: order them by their symbols (nm), dependents first
+  # (tsort; POSIX, on Linux and macOS); without nm or tsort, the project's library first, then the others
+  names=$(echo "$first $libs" | sed 's/-l//g')
+  if command -v nm > /dev/null && command -v tsort > /dev/null && [ "$(echo "$names" | wc -w)" -gt 1 ]; then
+    : > "$WORK/pairs"
+    while IFS= read -r f; do
+      l=$(basename "$f"); l=${l#lib}; l=${l%%.*}
+      nm -g "$ROOT/$f" 2> /dev/null | awk '$1 == "U" {print $2 > "'"$WORK"'/und.tmp"} NF == 3 && $2 != "U" {print $3}' \
+        | sort -u > "$WORK/def.$l" || true
+      sort -u "$WORK/und.tmp" > "$WORK/und.$l" 2> /dev/null || : > "$WORK/und.$l"; rm -f "$WORK/und.tmp"
+    done < "$WORK/libs"
+    for a in $names; do
+      echo "$a $a" >> "$WORK/pairs"
+      for b in $names; do
+        [ "$a" != "$b" ] && [ -n "$(comm -12 "$WORK/und.$a" "$WORK/def.$b" | sed -n 1p)" ] && echo "$a $b" >> "$WORK/pairs"
+      done
+    done
+    sorted=$(tsort "$WORK/pairs" 2> /dev/null || true)
+    if [ "$(echo "$sorted" | wc -w)" -eq "$(echo "$names" | wc -w)" ]; then
+      first=''; libs=''; for l in $sorted; do libs="$libs -l$l"; done
+    fi
+  fi
+  libs="$first$libs"; libs=${libs# }
+  for word in $LINK; do   # [installer] link, without the libraries already there
+    case " $libs " in *" $word "*) ;; *) libs="${libs:+$libs }$word" ;; esac
+  done
+}
+collect
+
+if [ "$PKGCONFIG" = true ] && ! grep -qx "lib/pkgconfig/$LOWER_NAME.pc" "$WORK/new"; then
   pcdir="$ROOT/lib/pkgconfig"
   pc="$pcdir/$LOWER_NAME-$FC_TAG.pc"
-  if ! grep -qx "lib/pkgconfig/$LOWER_NAME.pc" "$WORK/new"; then
-    # where the build put the libraries and the modules (fpm ignores --includedir for modules; CMake projects install
-    # them in subdirectories of their own): every such directory, the project's library first
-    libdirs=''; incdirs=''; libs=''; first=''
-    grep -E '(^|/)lib[^/]*\.(a|so[.0-9]*|dylib)$' "$WORK/new" | grep -v "^share/" | sort -u > "$WORK/libs" || true
-    grep -E '\.s?mod$' "$WORK/new" | sort -u > "$WORK/mods" || true
-    while IFS= read -r f; do
-      d=$(dirname "$f"); case " $libdirs " in *" $d "*) ;; *) libdirs="$libdirs $d" ;; esac
-      l=$(basename "$f"); l=${l#lib}; l=${l%%.*}
-      case " $first $libs " in *" -l$l "*) continue ;; esac
-      if [ "$(printf '%s' "$l" | tr '[:upper:]' '[:lower:]')" = "$LOWER_NAME" ]; then first="-l$l"; else libs="$libs -l$l"; fi
-    done < "$WORK/libs"
-    while IFS= read -r f; do
-      d=$(dirname "$f"); case " $incdirs " in *" $d "*) ;; *) incdirs="$incdirs $d" ;; esac
-    done < "$WORK/mods"
-    # static archives must come before the ones they need: order them by their symbols (nm), dependents first
-    # (tsort; POSIX, on Linux and macOS); without nm or tsort, the project's library first, then the others
-    names=$(echo "$first $libs" | sed 's/-l//g')
-    if command -v nm > /dev/null && command -v tsort > /dev/null && [ "$(echo "$names" | wc -w)" -gt 1 ]; then
-      : > "$WORK/pairs"
-      while IFS= read -r f; do
-        l=$(basename "$f"); l=${l#lib}; l=${l%%.*}
-        nm -g "$ROOT/$f" 2> /dev/null | awk '$1 == "U" {print $2 > "'"$WORK"'/und.tmp"} NF == 3 && $2 != "U" {print $3}' \
-          | sort -u > "$WORK/def.$l" || true
-        sort -u "$WORK/und.tmp" > "$WORK/und.$l" 2> /dev/null || : > "$WORK/und.$l"; rm -f "$WORK/und.tmp"
-      done < "$WORK/libs"
-      for a in $names; do
-        echo "$a $a" >> "$WORK/pairs"
-        for b in $names; do
-          [ "$a" != "$b" ] && [ -n "$(comm -12 "$WORK/und.$a" "$WORK/def.$b" | sed -n 1p)" ] && echo "$a $b" >> "$WORK/pairs"
-        done
-      done
-      sorted=$(tsort "$WORK/pairs" 2> /dev/null || true)
-      if [ "$(echo "$sorted" | wc -w)" -eq "$(echo "$names" | wc -w)" ]; then
-        first=''; libs=''; for l in $sorted; do libs="$libs -l$l"; done
-      fi
+  lflags=''; for d in $libdirs; do lflags="$lflags -L\${prefix}/$d"; done
+  cflags=''; for d in $incdirs; do cflags="$cflags -I\${prefix}/$d"; done
+  mkdir -p "$pcdir"
+  {
+    echo "prefix=$PREFIX"
+    echo ""
+    echo "Name: $LOWER_NAME"
+    echo "Description: $NAME built by $FC_USED $FC_VERSION"
+    echo "Version: ${TAG#v}"
+    if [ -n "$REQUIRES" ]; then echo "Requires: $REQUIRES"; fi
+    echo "Libs:$lflags${libs:+ $libs}"
+    echo "Cflags:$cflags${FFLAGS:+ $FFLAGS}"
+  } > "$pc"
+  cp "$pc" "$pcdir/$LOWER_NAME.pc"
+fi
+
+# a CMake package, unless the build installed the project's own: find_package(<name>) gives the target <name>::<name>,
+# with the same directories, libraries and flags as the pkg-config file
+write_cmake_package() {
+  local dir="$ROOT/lib/cmake/$LOWER_NAME-$FC_TAG" id version incs='' ldirs='' list='' d word needs
+  case $(basename "$FC_USED") in
+    nvfortran*)          id=NVHPC ;;
+    pgfortran*)          id=PGI ;;
+    *gfortran*)          id=GNU ;;
+    ifx*)                id=IntelLLVM ;;
+    ifort*)              id=Intel ;;
+    *)                   id='' ;;
+  esac
+  [ "$FC_VERSION" != unknown ] || id=''
+  version=${TAG#v}
+  case $version in [0-9]*) ;; *) version=$(head -n 1 VERSION 2> /dev/null || true); version=${version#v} ;; esac
+  case $version in [0-9]*) ;; *) version=0.0.0 ;; esac
+  for d in $incdirs; do incs="$incs;\${_${LOWER_NAME}_prefix}/$d"; done
+  for d in $libdirs; do ldirs="$ldirs;\${_${LOWER_NAME}_prefix}/$d"; done
+  for word in $libs; do list="$list;$word"; done
+  needs=$(printf '%s' "$REQUIRES" | sed -E -e 's/ *(>=|<=|=|<|>) */\1/g' -e 's/,/ /g')
+  mkdir -p "$dir"
+  {
+    echo "# $NAME $version built by $FC_USED $FC_VERSION ($FC_TAG), written by install.sh: the target $LOWER_NAME::$LOWER_NAME"
+    if [ -n "$needs" ]; then
+      echo "include(CMakeFindDependencyMacro)"
+      echo "find_dependency(PkgConfig)"
+      echo "pkg_check_modules(${LOWER_NAME}_requires QUIET IMPORTED_TARGET $needs)"
+      echo "if(NOT ${LOWER_NAME}_requires_FOUND)"
+      echo "  set(\${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)"
+      echo "  set(\${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE \"$LOWER_NAME needs the pkg-config packages: $needs\")"
+      echo "  return()"
+      echo "endif()"
     fi
-    lflags=''; for d in $libdirs; do lflags="$lflags -L\${prefix}/$d"; done
-    cflags=''; for d in $incdirs; do cflags="$cflags -I\${prefix}/$d"; done
-    mkdir -p "$pcdir"
-    {
-      echo "prefix=$PREFIX"
-      echo ""
-      echo "Name: $LOWER_NAME"
-      echo "Description: $NAME built by $FC_USED $FC_VERSION"
-      echo "Version: ${TAG#v}"
-      echo "Libs:$lflags${first:+ $first}$libs"
-      echo "Cflags:$cflags"
-    } > "$pc"
-    cp "$pc" "$pcdir/$LOWER_NAME.pc"
-  fi
+    echo "get_filename_component(_${LOWER_NAME}_prefix \"\${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)"
+    echo "if(NOT TARGET $LOWER_NAME::$LOWER_NAME)"
+    echo "  add_library($LOWER_NAME::$LOWER_NAME INTERFACE IMPORTED)"
+    echo "  set_target_properties($LOWER_NAME::$LOWER_NAME PROPERTIES"
+    echo "    INTERFACE_INCLUDE_DIRECTORIES \"${incs#;}\""
+    echo "    INTERFACE_LINK_DIRECTORIES \"${ldirs#;}\""
+    echo "    INTERFACE_LINK_LIBRARIES \"${list#;}${needs:+;PkgConfig::${LOWER_NAME}_requires}\""
+    echo "    INTERFACE_COMPILE_OPTIONS \"${FFLAGS:+\$<\$<COMPILE_LANGUAGE:Fortran>:SHELL:$FFLAGS>}\")"
+    echo "endif()"
+    echo "unset(_${LOWER_NAME}_prefix)"
+  } > "$dir/$LOWER_NAME-config.cmake"
+  {
+    echo "# for a project built by the same Fortran compiler only: a module file works with the compiler that wrote it"
+    echo "set(PACKAGE_VERSION \"$version\")"
+    if [ -n "$id" ]; then
+      echo "if(NOT CMAKE_Fortran_COMPILER_ID STREQUAL \"$id\" OR NOT CMAKE_Fortran_COMPILER_VERSION VERSION_EQUAL \"$FC_VERSION\")"
+      echo "  set(PACKAGE_VERSION \"$version, for $FC_TAG and not for \${CMAKE_Fortran_COMPILER_ID} \${CMAKE_Fortran_COMPILER_VERSION}\")"
+      echo "  set(PACKAGE_VERSION_UNSUITABLE TRUE)"
+      echo "  return()"
+      echo "endif()"
+    fi
+    echo "if(NOT PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)"
+    echo "  set(PACKAGE_VERSION_COMPATIBLE TRUE)"
+    echo "  if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)"
+    echo "    set(PACKAGE_VERSION_EXACT TRUE)"
+    echo "  endif()"
+    echo "endif()"
+  } > "$dir/$LOWER_NAME-config-version.cmake"
+}
+if [ "$CMAKE_PACKAGE" = true ] \
+  && ! tr '[:upper:]' '[:lower:]' < "$WORK/new" | grep -qE "(^|/)$LOWER_NAME(-config|config)\.cmake$"; then
+  write_cmake_package
+fi
+if [ -n "$REQUIRES" ] && command -v pkg-config > /dev/null && ! pkg-config --exists "$REQUIRES" 2> /dev/null; then
+  say "$NAME needs the pkg-config packages $REQUIRES: pkg-config does not find them (PKG_CONFIG_PATH)"
 fi
 
 # ---- stage 7: the prefix, the manifest, the check -------------------------------------------------------------------

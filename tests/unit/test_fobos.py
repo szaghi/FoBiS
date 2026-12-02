@@ -345,7 +345,9 @@ def test_get_installer_config_every_key(tmp_path):
         "[default]\ncompiler = gnu\n[rule-native]\nrule = true\n[rule-smoke]\nrule = true\n"
         "[installer]\nrepository = o/figure\nname = figure\nmode_gnu = figure-gnu\nmode_intel = figure-intel\n"
         "mode_nvidia = figure-nvf\npre = native\ncheck = smoke\napt = libx11-dev\n      libwayland-dev\n"
-        "brew = sdl3\npkgconfig = False\nmake_lib = lib\nmake_mod = mod\nheaders = src/a.H\n   src/*.inc\n",
+        "brew = sdl3\npkgconfig = False\nmake_lib = lib\nmake_mod = mod\nheaders = src/a.H\n   src/*.inc\n"
+        "libs = lib/a.a\n  lib/b.a\nlink = m -pthread\nfflags_gnu = -fa\nfflags_intel = -fb\nfflags_nvidia = -Mc\n"
+        "requires = hdf5 >= 1.14\nshare = themes\ncmake = True\n",
     )
     cfg = Fobos(cliargs=_ns(tmp_path / "fobos")).get_installer_config()
     assert cfg == {
@@ -362,6 +364,16 @@ def test_get_installer_config_every_key(tmp_path):
         "make_lib": "lib",
         "make_mod": "mod",
         "headers": "src/a.H src/*.inc",
+        "libs": "lib/a.a lib/b.a",
+        "link": "m -pthread",
+        "fflags_gnu": "-fa",
+        "fflags_intel": "-fb",
+        "fflags_nvidia": "-Mc",
+        "requires": "hdf5 >= 1.14",
+        "share": "themes",
+        "cmake": "true",
+        **{f"link_{system}": "-lm -pthread" for system in ("linux", "macos", "windows")},
+        **{f"varset_{system}": "" for system in ("linux", "macos", "windows")},
     }
 
 

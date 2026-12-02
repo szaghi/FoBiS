@@ -109,7 +109,9 @@ fobis commit             # generate a Conventional-Commits message via a local L
   build system shipped = used, several = `--build`, else a tty menu, else fobis > fpm > cmake > make;
   per-compiler install `lib/<name>/<fc>-<ver>/` + pkg-config + manifest), configured by the fobos
   `[installer]` section: `repository`, `name`, `mode_gnu|intel|nvidia` (default `static-<family>`, nvidia
-  `static-nvf`), `pre`/`check` (fobos rules), `apt`/`brew` (`--deps`), `pkgconfig`, `make_lib`/`make_mod`. A confirmation that cannot be answered (no tty) means *no*; `--yes` is the
+  `static-nvf`), `pre`/`check` (fobos rules), `apt`/`brew` (`--deps`), `pkgconfig`, `make_lib`/`make_mod`, `headers`,
+  `libs` (more libraries), `link` (words for the `.pc` Libs, fobos variables resolved per system with `[varset:linux|macos|
+  windows]`), `fflags_gnu|intel|nvidia`, `requires`, `share`, `cmake = true` (a CMake package). A confirmation that cannot be answered (no tty) means *no*; `--yes` is the
   unattended path (and makes `init` prompt for nothing).
 - `commit`: `--provider/--backend/-b managed|ollama|openai`, `--url/-u`, `--model/-m`, `--api-key-env`,
   `--max-diff`, `--refine-passes`, `--apply` (runs `git commit`), `--config/-c`, `--show-config`,

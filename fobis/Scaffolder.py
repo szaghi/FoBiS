@@ -192,6 +192,19 @@ def get_project_vars(fobos=None, overrides=None, cwd=None):
         "INSTALLER_MAKE_LIB": "",
         "INSTALLER_MAKE_MOD": "",
         "INSTALLER_HEADERS": "",
+        "INSTALLER_LIBS": "",
+        "INSTALLER_LINK_LINUX": "",
+        "INSTALLER_LINK_MACOS": "",
+        "INSTALLER_LINK_WINDOWS": "",
+        "INSTALLER_VARSET_LINUX": "",
+        "INSTALLER_VARSET_MACOS": "",
+        "INSTALLER_VARSET_WINDOWS": "",
+        "INSTALLER_FFLAGS_GNU": "",
+        "INSTALLER_FFLAGS_INTEL": "",
+        "INSTALLER_FFLAGS_NVIDIA": "",
+        "INSTALLER_REQUIRES": "",
+        "INSTALLER_SHARE": "",
+        "INSTALLER_CMAKE": "false",
     }
     installer_cfg = {}
 
@@ -268,11 +281,7 @@ def get_project_vars(fobos=None, overrides=None, cwd=None):
     vars_dict["INSTALLER_REPOSITORY"] = slug
     vars_dict["INSTALLER_NAME"] = vars_dict["REPOSITORY_NAME"] or vars_dict["NAME"]
     for key, value in installer_cfg.items():
-        if value or key in ("pre", "check", "apt", "brew", "make_lib", "make_mod", "headers"):
-            if key == "repository" and not value:
-                continue
-            if key == "name" and not value:
-                continue
+        if value:  # an empty one keeps its default
             vars_dict["INSTALLER_" + key.upper()] = value
     for key in [k for k in vars_dict if k.startswith("INSTALLER_")]:
         vars_dict[key] = vars_dict[key].replace("'", "'\\''")
@@ -774,6 +783,9 @@ class Scaffolder:
             self.print_w(f"  DEPRECATED [scaffold] {notice}")
         for hint in self.hints():
             self.print_w(f"  HINT     {hint}")
+        if self.config.get("installer") and self._filter("scripts/install.sh", files_glob):
+            keys = "; ".join(f"{key} = {value}" for key, value in self.config["installer"].items())
+            self.print_n(f"  INSTALLER {keys}")
         for dest, state in self.drift(files_glob=files_glob):
             if state == "ok":
                 self.print_n(f"  OK       {dest}")

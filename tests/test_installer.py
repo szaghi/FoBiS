@@ -560,3 +560,216 @@ def test_a_project_shipping_one_build_system(tmp_path, build):
     assert "-ldemo" in _flags(prefix)
     if build == "fobis":
         assert list(prefix.rglob("dep.mod"))
+
+
+# -- the keys of a project with a native layer, data and dependencies of its own ------------------------------------------
+
+
+_EXTRA_C = {"extra": "int extra_answer(void) { return deep_answer(); }", "deep": "int deep_answer(void) { return 7; }"}
+
+
+def _native_project(tmp_path: Path) -> Path:
+    """The fixture, its module calling a C library the pre rule builds (libextra.a, which needs libdeep.a)."""
+    src = tmp_path / "native"
+    shutil.copytree(FIXTURE, src)
+    (src / "native").mkdir()
+    for name, code in _EXTRA_C.items():
+        (src / "native" / f"{name}.c").write_text("int deep_answer(void);\n" + code + "\n")
+    demo = src / "src" / "demo.f90"
+    demo.write_text(
+        "module demo\nuse iso_c_binding, only : c_int\nimplicit none\ninterface\n"
+        "function extra() bind(c, name='extra_answer')\nimport c_int\ninteger(c_int) :: extra\nendfunction\n"
+        "endinterface\ncontains\nfunction answer() result(a)\ninteger :: a\na = 35 + extra()\nendfunction\nendmodule\n"
+    )
+    with (src / "fobos").open("a") as fobos:
+        fobos.write(
+            "\n[rule-native]\nrule_1 = mkdir -p lib\nrule_2 = cd lib && gcc -c ../native/extra.c ../native/deep.c\n"
+            "rule_3 = cd lib && ar rcs libextra.a extra.o && ar rcs libdeep.a deep.o\n"
+        )
+    (src / "themes" / "dark").mkdir(parents=True)
+    (src / "themes" / "dark" / "theme.ini").write_text("[theme]\n")
+    (src / "LICENSE.mit.md").write_text("MIT\n")
+    return src
+
+
+_NATIVE = {
+    "pre": "native",
+    "libs": "lib/libextra.a lib/libdeep.a lib/libmacos_only.a",
+    "link_linux": "-lextra -ldeep -lm",
+    "fflags_gnu": "-fbackslash -fno-range-check",
+    "share": "themes LICENSE.*",
+    "cmake": "true",
+}
+
+_CONSUMER = 'program c\nuse demo\nprint "(I0)", answer()\nend program\n'
+
+
+@pytest.mark.parametrize("build", ["fobis", "make"])
+def test_native_libraries_flags_data_and_the_cmake_package(tmp_path, build):
+    """libs, link, fflags_gnu, share and cmake (GH #217): the libraries of the pre rule are installed and linked (each
+    once, in link order), the flags a user needs are in the pkg-config file, the data under share/, and a CMake project
+    finds the package; --uninstall removes everything."""
+    _need("gfortran", "gcc", "pkg-config", "fobis", _TOOLS[build])
+    src = _native_project(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    script = _render(tmp_path, **_NATIVE)
+    out = _run(script, env, "--source", str(src), "--build", build, "--prefix", str(prefix), "--fc", "gfortran")
+    assert out.returncode == 0, out.stderr
+    (tag,) = [p.name for p in (prefix / "share" / "demo").iterdir()]
+    libs = {p.name for p in (prefix / "lib" / "demo" / tag).glob("*.a")}
+    assert {"libextra.a", "libdeep.a"} <= libs and "libmacos_only.a" not in libs
+    data = prefix / "share" / "demo" / tag
+    assert (data / "themes" / "dark" / "theme.ini").is_file() and (data / "LICENSE.mit.md").is_file()
+    flags = _flags(prefix)
+    assert [f for f in flags if f.startswith("-l")] == ["-ldemo", "-lextra", "-ldeep", "-lm"]
+    assert "-fbackslash" in flags and "-fno-range-check" in flags
+    consumer = tmp_path / "consumer.f90"
+    consumer.write_text(_CONSUMER)
+    subprocess.run(["gfortran", str(consumer), *flags, "-o", str(tmp_path / "c")], check=True, cwd=tmp_path)
+    assert subprocess.run([str(tmp_path / "c")], capture_output=True, text=True).stdout.strip() == "42"
+    if shutil.which("cmake"):
+        _cmake_consumer(tmp_path, prefix, env)
+    assert _run(script, env, "--uninstall", "--prefix", str(prefix)).returncode == 0
+    assert _files(prefix) == []
+
+
+def _cmake_consumer(tmp_path: Path, prefix: Path, env: dict[str, str], fc: str = "gfortran", want: str = "") -> str:
+    """Configure, build and run a CMake project finding demo in *prefix*; return what it printed, or the configure's
+    output when it fails."""
+    project = tmp_path / "cmake-consumer"
+    project.mkdir(exist_ok=True)
+    (project / "c.f90").write_text(_CONSUMER)
+    (project / "CMakeLists.txt").write_text(
+        f"cmake_minimum_required(VERSION 3.13)\nproject(c LANGUAGES Fortran)\nfind_package(demo {want} REQUIRED CONFIG)\n"
+        "add_executable(c c.f90)\ntarget_link_libraries(c PRIVATE demo::demo)\n"
+    )
+    build = project / "build"
+    shutil.rmtree(build, ignore_errors=True)
+    configure = subprocess.run(
+        ["cmake", "-S", project, "-B", build, f"-DCMAKE_PREFIX_PATH={prefix}", f"-DCMAKE_Fortran_COMPILER={fc}"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if configure.returncode != 0:
+        return configure.stdout + configure.stderr
+    built = subprocess.run(
+        ["cmake", "--build", build, "--verbose"], env=env, capture_output=True, text=True, check=False
+    )
+    assert built.returncode == 0, built.stdout + built.stderr
+    printed = subprocess.run([str(build / "c")], capture_output=True, text=True, check=True).stdout.strip()
+    assert printed == "42"
+    return built.stdout
+
+
+def test_the_cmake_package_of_a_compiler(tmp_path):
+    """The flags are given to a Fortran compile, the version comes from VERSION, another version or another compiler is
+    refused, and of two installs the one of the project's compiler is found."""
+    _need("gfortran", "make", "cmake")
+    src = tmp_path / "src-version"
+    shutil.copytree(FIXTURE, src)
+    (src / "VERSION").write_text("v1.4.2\n")
+    script = _render(tmp_path, cmake="true", fflags_gnu="-fno-range-check")
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    args = ("--source", str(src), "--build", "make", "--prefix", str(prefix), "--fc")
+    other = _wrapper(tmp_path, "9.9.9")
+    assert _run(script, env, *args, other).returncode == 0
+    refused = _cmake_consumer(tmp_path, prefix, env)
+    assert "for gnu-9.9.9 and not for GNU" in refused
+    assert _run(script, env, *args, "gfortran").returncode == 0
+    assert "-fno-range-check" in _cmake_consumer(tmp_path, prefix, env, want="1.4")
+    assert "version: 1.4.2" in _cmake_consumer(tmp_path, prefix, env, want="1.5").replace("\n", " ")
+
+
+def test_a_cmake_package_of_the_project_is_kept(tmp_path):
+    """cmake = true with a CMake build installing its own package: that one stays, none is written."""
+    _need("gfortran", "cmake")
+    src = tmp_path / "src-own"
+    shutil.copytree(FIXTURE, src)
+    with (src / "CMakeLists.txt").open("a") as lists:
+        lists.write(
+            "install(TARGETS demo EXPORT demo ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})\n"
+            "install(EXPORT demo FILE demoConfig.cmake NAMESPACE demo:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake)\n"
+        )
+    prefix = tmp_path / "prefix"
+    out = _run(
+        _render(tmp_path, cmake="true"),
+        _real_env(tmp_path),
+        *("--source", str(src), "--build", "cmake", "--prefix", str(prefix), "--fc", "gfortran"),
+    )
+    assert out.returncode == 0, out.stderr
+    assert [p.name for p in prefix.rglob("*onfig.cmake")] == ["demoConfig.cmake"]
+
+
+def test_requires_reaches_pkg_config_and_cmake(tmp_path):
+    """requires: the .pc Requires line, so pkg-config gives the flags of the package the library needs, and the CMake
+    package links it; a missing package is said at the install and by the consumer's configure."""
+    _need("gfortran", "gcc", "pkg-config", "make", "cmake")
+    dep = tmp_path / "dep"
+    (dep / "lib" / "pkgconfig").mkdir(parents=True)
+    (dep / "x.c").write_text("int extra_answer(void) { return 7; }\n")
+    subprocess.run("gcc -c x.c && ar rcs lib/libextra.a x.o", shell=True, check=True, cwd=dep)
+    (dep / "lib/pkgconfig/extra.pc").write_text(
+        f"Name: extra\nDescription: d\nVersion: 1.14\nLibs: -L{dep}/lib -lextra\nCflags: -DEXTRA\n"
+    )
+    src = _native_project(tmp_path)
+    script = _render(tmp_path, requires="extra >= 1.2", cmake="true")
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    args = ("--source", str(src), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran")
+    out = _run(script, env, *args)
+    assert out.returncode == 0 and "needs the pkg-config packages extra >= 1.2" in out.stderr, out.stderr
+    assert "demo needs the pkg-config packages: extra>=1.2" in _cmake_consumer(tmp_path, prefix, env)
+    env["PKG_CONFIG_PATH"] = str(dep / "lib/pkgconfig")
+    out = _run(script, env, *args)
+    assert out.returncode == 0 and "needs the pkg-config" not in out.stderr, out.stderr
+    path = f"{prefix}/lib/pkgconfig{os.pathsep}{dep}/lib/pkgconfig"
+    flags = subprocess.run(
+        ["pkg-config", "--cflags", "--libs", "demo"],
+        env={**env, "PKG_CONFIG_PATH": path},
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert flags.index("-ldemo") < flags.index("-lextra") and "-DEXTRA" in flags
+    _cmake_consumer(tmp_path, prefix, env)
+
+
+def test_mistaken_patterns_are_errors(tmp_path):
+    """libs matching nothing at all, a share pattern matching nothing, two data files of one name, a file named as the
+    manifest: the install stops, the prefix untouched."""
+    _need("gfortran", "make")
+    src = tmp_path / "src-patterns"
+    shutil.copytree(FIXTURE, src)
+    for name in ("a", "b"):
+        (src / name).mkdir()
+        (src / name / "LICENSE").write_text(name)
+    (src / "manifest").write_text("x")
+    env = _real_env(tmp_path)
+    prefix = tmp_path / "prefix"
+    args = ("--source", str(src), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran")
+    for keys, message in (
+        ({"libs": "lib/none.a lib/no*.a"}, "libs: lib/none.a lib/no*.a matches no file"),
+        ({"share": "themes"}, "share: themes matches no file"),
+        ({"share": "*/LICENSE"}, "another file is installed as"),
+        ({"share": "manifest"}, "another file is installed as"),
+    ):
+        out = _run(_render(tmp_path, **keys), env, *args)
+        assert out.returncode == 1 and message in out.stderr, out.stderr
+        assert _files(prefix) == []
+
+
+def test_the_platform_varset_reaches_the_fobis_build(tmp_path):
+    """The varset of the system is selected for the fobis build; a system the project does not describe is refused."""
+    env = _stub_env(tmp_path, ("fobis",))
+    (tmp_path / "bin" / "fobis").write_text('#!/bin/sh\necho "$0 $*" >> "$STUB_LOG"\necho static-gnu\n')
+    tree = str(_tree(tmp_path, ("fobos",)))
+    prefix = str(tmp_path / "prefix")
+    _run(
+        _render(tmp_path, varset_linux="gcc,linux", varset_macos="gcc,linux"), env, "--source", tree, "--prefix", prefix
+    )
+    assert "build --mode static-gnu --varset gcc,linux --fc gfortran" in (tmp_path / "stub.log").read_text()
+    refused = _run(_render(tmp_path, link_linux="?", link_macos="?"), env, "--source", tree, "--prefix", prefix)
+    assert refused.returncode == 1 and "does not say what to link on this system" in refused.stderr

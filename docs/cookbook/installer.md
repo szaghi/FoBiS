@@ -102,24 +102,70 @@ mode_nvidia = finer-static-nvf
 | `apt`, `brew` | none | the system packages `--deps` installs, on Debian/Ubuntu and on macOS |
 | `pkgconfig` | `true` | write the pkg-config file (`false` when the build installs its own `<name>.pc`, which is kept anyway) |
 | `make_lib`, `make_mod` | none | for a makefile without an `install` target: where the libraries and the module files are after `make` |
+| `libs` | none | more libraries (globs, relative to the sources, after `pre` and the build), installed next to the project's and listed in the pkg-config file in link order; a pattern matching nothing is skipped, a library may exist on one system only |
+| `link` | none | what a user's link needs besides (system libraries, the C++ runtime, frameworks), added to the pkg-config `Libs` |
+| `fflags_gnu`, `fflags_intel`, `fflags_nvidia` | none | the flags a user's compile needs with that compiler, added to the pkg-config `Cflags` |
+| `requires` | none | the pkg-config packages the library needs (`hdf5_fortran >= 1.14`), the pkg-config `Requires` |
+| `share` | none | files and directories (globs) installed under `share/<name>/<compiler>-<version>/`, each under its own name |
+| `cmake` | `false` | write a CMake package, unless the build installs the project's own |
 | `headers` | none | the files (globs, relative to the sources) your users include, such as a header of macros: every build that does not install them (FoBiS, fpm and make install module files only) gets them next to its module files, on the pkg-config `-I` path |
 
 A `pre` or `check` rule is a fobos rule, run by FoBiS: declaring one makes FoBiS needed by every build system of the
-project (the installer then bootstraps it). An unknown key, a rule the fobos does not define, or a `pkgconfig` other
-than `true`/`false` stops `fobis scaffold` with an error.
+project (the installer then bootstraps it). An unknown key, a rule the fobos does not define, a `link` that cannot be
+resolved, or a `pkgconfig` or `cmake` other than `true`/`false` stops `fobis scaffold` with an error.
+`fobis scaffold status` prints the section's values on an `INSTALLER` line.
 
-A project with a native layer and a smoke test declares them instead of writing an installer of its own (an
-illustration modelled on figure; its own keys will be set when it moves to the shared installer): `[rule-native]`
-builds the C/C++ layer and SDL with CMake, `[rule-smoke]` compiles a test program with pkg-config and runs it
-headless. A fobos value keeps an inline `;` comment, so the comments go on lines of their own.
+### A library with more than Fortran
+
+A project with a native layer, data files and a smoke test declares them instead of writing an installer of its own (an
+illustration modelled on figure; its own keys will be set when it moves to the shared installer):
 
 ```ini
+[varset:linux]
+$NATIVE_LIBS   = figure_native SDL3 stdc++ dl pthread m
+$NATIVE_LFLAGS =
+
+[varset:macos]
+$NATIVE_LIBS   = figure_native SDL3 c++ objc pthread m
+$NATIVE_LFLAGS = -framework Cocoa -framework Metal
+
 [installer]
-pre   = native
-check = smoke
-apt   = libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libdecor-0-dev libdbus-1-dev
-brew  = pkg-config
+pre          = native
+check        = smoke
+apt          = libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libdecor-0-dev libdbus-1-dev
+brew         = pkg-config
+libs         = lib/libfigure_native.a lib/libSDL3.a lib/libfigure_clang_rt.a
+link         = $NATIVE_LIBS $NATIVE_LFLAGS
+fflags_intel = -fpscomp logicals
+share        = themes share/licenses LICENSE.mit.md
+cmake        = true
 ```
+
+`[rule-native]` builds the C/C++ layer and SDL with CMake, `[rule-smoke]` compiles a test program with pkg-config and
+runs it headless. A fobos value keeps an inline `;` comment, so the comments go on lines of their own.
+
+- **`link` is written as in a mode:** a bare name is a library (`SDL3` is `-lSDL3`), an option or a path is itself,
+  `-framework X` becomes `-Wl,-framework,X` (pkg-config merges repeated words). A library `libs` already lists is not
+  repeated.
+- **Its variables are the system's.** `fobis scaffold` writes the link line of each system (`linux`, `macos`, `windows`)
+  in the script, with the varset of that name laid over the default ones; a system without a varset of its own takes the
+  default ones. The script picks the line of the machine, so a CMake, fpm or make build needs no FoBiS for it. A system
+  whose line cannot be resolved is refused by the installer. The FoBiS build selects the same varsets (`--varset`).
+- **`requires`** reaches pkg-config users and the CMake package; the installer says when pkg-config does not find a
+  package. MPI stays the compiler wrapper's.
+- **`libs`, `share` and `headers` patterns have no blanks** (they are split on them). Two `share` files of one name, or
+  a pattern matching nothing (but for `libs`, where only all of them), stop the installation.
+- **The CMake package** is `lib/cmake/<name>-<compiler>-<version>/<name>-config.cmake`, with the directories, libraries
+  and flags of the pkg-config file. It accepts a project built by the same compiler and version only, so with several
+  installs CMake takes the right one:
+
+```cmake
+find_package(figure REQUIRED)      # -DCMAKE_PREFIX_PATH=$HOME/.local
+target_link_libraries(my_program PRIVATE figure::figure)
+```
+
+- **A build that installs its own `<name>.pc`** keeps it: `link`, `fflags_*` and `requires` are then for that file to
+  hold.
 
 ## The installation page of a project
 

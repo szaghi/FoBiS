@@ -704,6 +704,33 @@ def current_system() -> str:
     return sys.platform
 
 
+def link_words(text: str) -> list[str]:
+    """
+    The linker options of a list as a fobos mode writes it: a bare name is a library (``SDL3`` is ``-lSDL3``), an option
+    or a file (``-pthread``, ``lib/x.a``) is itself, and ``-framework X`` is ``-Wl,-framework,X`` (pkg-config and CMake
+    merge repeated words).
+
+    Raises
+    ------
+    ValueError
+      a word with blanks or quotes, or a ``-framework`` without its name
+    """
+    words = iter(text.split())
+    options = []
+    for word in words:
+        if any(c in word for c in "\"'`;\\"):
+            raise ValueError(f"{word}: quotes, ; and \\ are not supported")
+        if word == "-framework":
+            name = next(words, "")
+            if not name:
+                raise ValueError("-framework without a name")
+            word = f"-Wl,-framework,{name}"
+        elif not word.startswith("-") and "/" not in word and not word.endswith((".a", ".so", ".dylib", ".lib")):
+            word = "-l" + word
+        options.append(word)
+    return options
+
+
 SHELL_KEYS = frozenset({"setup", "check"})  # [scheduler]/[verification] setup, [ecosystem] check: run by bash
 
 
@@ -1451,7 +1478,8 @@ class Fobos:
           deprecated key in use; 'skip' (list of str): globs of the managed
           files the project owns (deliberately customised), which scaffold never
           writes; 'fetched_dependencies' (bool): the fobos declares dependencies
-          ``fobis fetch`` clones (not only ``path=`` ones).
+          ``fobis fetch`` clones (not only ``path=`` ones); 'installer' (dict):
+          the [installer] keys as written (checked by get_installer_config).
 
         A toolchain id other than ``<os>-<family>`` (os linux, macos, windows),
         or a toolchain_image whose tag is not a fortran-toolchains one, is a
@@ -1460,6 +1488,12 @@ class Fobos:
         config: dict[str, Any] = dict(self._SCAFFOLD_KEYS)
         config["deprecated"] = []
         config["skip"] = []
+        config["installer"] = {
+            key: " ".join(value.split())
+            for key, value in (
+                self.fobos.items("installer") if self.fobos and self.fobos.has_section("installer") else []
+            )
+        }
         config["fetched_dependencies"] = any(
             not spec.split("::")[0].strip().startswith("path=") for spec in self.get_dependencies().values()
         )
@@ -1515,7 +1549,17 @@ class Fobos:
         "make_lib": "",
         "make_mod": "",
         "headers": "",
+        "libs": "",
+        "link": "",
+        "fflags_gnu": "",
+        "fflags_intel": "",
+        "fflags_nvidia": "",
+        "requires": "",
+        "share": "",
+        "cmake": "false",
     }
+    # the systems the installer knows: a [varset:NAME] named as one holds that system's variables
+    _INSTALLER_SYSTEMS = ("linux", "macos", "windows")
 
     def get_installer_config(self) -> dict[str, str]:
         """
@@ -1535,12 +1579,21 @@ class Fobos:
           ``--deps`` installs; 'pkgconfig' (str): ``true``/``false``, write a pkg-config file, default ``true``;
           'make_lib', 'make_mod' (str): where a make build without an install target leaves the libraries and the
           modules; 'headers' (str): the files (globs, relative to the sources) the project's users include, installed
-          next to the modules by the builds that do not install them.
+          next to the modules by the builds that do not install them; 'libs' (str): more libraries (globs) installed
+          next to the project's, such as those a 'pre' rule builds; 'link' (str): the words a user's link needs after the
+          libraries, fobos variables included; 'fflags_gnu', 'fflags_intel', 'fflags_nvidia' (str): the flags a user's
+          compile needs with that family; 'requires' (str): the pkg-config packages the library needs; 'share' (str):
+          files and directories installed under ``share``; 'cmake' (str): ``true``/``false``, write a CMake package,
+          default ``false``. Derived, per system (linux, macos, windows): 'link_<system>', the 'link' with the variables
+          of that system as linker options, and 'varset_<system>', the varsets a fobis build selects there ('' for the
+          default ones).
 
-        An unknown key, a 'pre'/'check' naming no ``[rule-<name>]`` section, or a 'pkgconfig' other than true/false
-        is a declaration error (exit 2).
+        An unknown key, a 'pre'/'check' naming no ``[rule-<name>]`` section, a 'pkgconfig' or 'cmake' other than
+        true/false, or a 'link' that cannot be resolved is a declaration error (exit 2).
         """
         config = dict(self._INSTALLER_KEYS)
+        for system in self._INSTALLER_SYSTEMS:
+            config["link_" + system] = config["varset_" + system] = ""
         if not (self.fobos and self.fobos.has_section("installer")):
             return config
         for key in self.fobos.options("installer"):
@@ -1554,11 +1607,65 @@ class Fobos:
             if config[key] and not self.fobos.has_section("rule-" + config[key]):
                 self.print_w(f"Error: [installer] {key} = {config[key]}: the fobos has no [rule-{config[key]}]")
                 sys.exit(2)
-        if config["pkgconfig"].lower() not in ("true", "false"):
-            self.print_w(f"Error: [installer] pkgconfig = {config['pkgconfig']}: true or false")
-            sys.exit(2)
-        config["pkgconfig"] = config["pkgconfig"].lower()
+        for key in ("pkgconfig", "cmake"):
+            if config[key].lower() not in ("true", "false"):
+                self.print_w(f"Error: [installer] {key} = {config[key]}: true or false")
+                sys.exit(2)
+            config[key] = config[key].lower()
+        self._resolve_installer_systems(config)
         return config
+
+    def _system_varsets(self, system: str) -> list[str]:
+        """The varsets selected on *system*: the fobos's default ones, the one named as a system replaced by that of
+        *system* when the fobos has it."""
+        others = [name for name in self._get_default_varsets() if name not in self._INSTALLER_SYSTEMS]
+        if system in self._available_varsets():
+            return [*others, system]
+        return self._get_default_varsets()
+
+    def _resolve_installer_systems(self, config: dict[str, str]) -> None:
+        """Fill the per-system values of `get_installer_config`: 'varset_<system>' and 'link_<system>'.
+
+        A 'link' naming a variable the system does not define is an error when the system has a varset of its own, or
+        when no system defines it; otherwise the project does not support that system: ``?``, which the installer
+        refuses there.
+        """
+        own = {name for name in self._INSTALLER_SYSTEMS if name in self._available_varsets()}
+        unresolved = {}
+        for system in self._INSTALLER_SYSTEMS:
+            varsets = self._system_varsets(system)
+            if varsets != self._get_default_varsets():
+                config["varset_" + system] = ",".join(varsets)
+            link = self._expand_variables(config["link"], varsets)
+            left = re.search(r"\$[A-Za-z_]\w*", link)
+            if left:
+                unresolved[system] = left.group(0)
+                config["link_" + system] = "?"
+                continue
+            try:
+                config["link_" + system] = " ".join(link_words(link))
+            except ValueError as exc:
+                self.print_w(f"Error: [installer] link ({system}): {exc}")
+                sys.exit(2)
+        for system, variable in unresolved.items():
+            if system in own or len(unresolved) == len(self._INSTALLER_SYSTEMS):
+                self.print_w(f"Error: [installer] link: {variable} is not defined on {system}")
+                sys.exit(2)
+
+    def _expand_variables(self, text: str, varsets: list[str]) -> str:
+        """*text* with the fobos ``$variables`` replaced, *varsets* overlaid on the ones common to every build."""
+        variables = {}
+        chosen = [_VARSET_SECTION_PREFIX + name for name in varsets]
+        common = [name for name in self.fobos.sections() if not name.startswith(_VARSET_SECTION_PREFIX)]
+        for section in [*common, *(name for name in chosen if self.fobos.has_section(name))]:
+            variables |= {key: value for key, value in self.fobos.items(section) if key.startswith("$")}
+        for _ in range(len(variables) + 1):  # a variable may name another; a cycle leaves its name in the text
+            before = text
+            for key, value in variables.items():
+                text = re.sub(re.escape(key) + r"(?![A-Za-z0-9_])", lambda _, value=value: value, text)
+            if text == before or len(text) > 100_000:
+                break
+        return " ".join(text.split())
 
     def get_version(self) -> str:
         """
