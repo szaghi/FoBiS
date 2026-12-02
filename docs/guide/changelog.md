@@ -4,6 +4,45 @@ All notable changes to FoBiS.py are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.0] — 2026-12-02
+### Added
+- **installer**: Native libraries, link line, flags, data and a CMake package
+
+- **build**: Report the command-line options a mode's key replaces
+
+- **fobos**: Warn about the paths whose meaning changes in FoBiS 4.0
+
+- **fobos**: Say that an inline comment becomes a comment in FoBiS 4.0
+
+- **fobos**: Every path written in a fobos is relative to the fobos ⚠ BREAKING CHANGE
+
+- **fobos**: An inline comment in a fobos value is a comment ⚠ BREAKING CHANGE
+
+
+### Documentation
+- The lint baseline of a fobos is relative to it
+
+
+### Fixed
+- **build**: Keep the backslashes of the paths in FoBiS's commands on Windows
+
+- **build**: Name a program with .exe on Windows
+
+- **build**: Rebuild when a file included from outside the sources changes
+
+- **build**: A dependon's queries read the answer alone, and record nothing
+
+- **gcov**: Link the per-file pages of the coverage summary with Markdown links
+
+- **scaffold**: The matrix script fetches the dependencies
+
+- **installer**: Stage the install, so installing again and removing work
+
+- **installer**: Relocate what the build wrote, replace old installs safely
+
+- **fobos**: The review's findings on the 4.0 paths and comments
+
+
 ## [3.19.3] — 2026-12-01
 ### Fixed
 - **build**: Find cpp.exe on Windows when scanning preprocessed sources
