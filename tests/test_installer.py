@@ -361,3 +361,202 @@ def test_pre_and_check_rules_run(tmp_path):
     )
     assert out.returncode == 0, out.stderr
     assert "pre-build: fobis rule --ex native" in out.stderr and (prefix / "smoke.done").is_file()
+
+
+# -- the staged install: reinstalling, several compilers, other programs' files, failures ---------------------------------
+
+
+def _need(*tools):
+    for tool in tools:
+        if not shutil.which(tool):
+            pytest.skip(f"{tool} not available")
+
+
+def _wrapper(tmp_path: Path, version: str, extra: str = "") -> str:
+    """A compiler of its own version (a second gfortran), *extra* run at each compile."""
+    _need("gfortran")
+    path = tmp_path / f"fc-{version}" / "gfortran-other"
+    path.parent.mkdir()
+    path.write_text(
+        f'#!/bin/bash\ncase "$*" in *-dumpfullversion*) echo {version}; exit;; *-c*) {extra or ":"};; esac\n'
+        f'exec {shutil.which("gfortran")} "$@"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+    return str(path)
+
+
+def _files(prefix: Path) -> list[str]:
+    return sorted(p.relative_to(prefix).as_posix() for p in prefix.rglob("*") if p.is_file() and "venv" not in p.parts)
+
+
+def _flags(prefix: Path, package: str = "demo") -> list[str]:
+    return subprocess.run(
+        ["pkg-config", "--cflags", "--libs", package],
+        env={**os.environ, "PKG_CONFIG_PATH": str(prefix / "lib/pkgconfig")},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+
+
+@pytest.mark.parametrize("build", ["fobis", "cmake", "make"])
+def test_reinstalling_replaces_the_install(tmp_path, build):
+    """A second install of the same compiler (an upgrade): before, the files of the first were taken for the prefix's
+    own, so the pkg-config file listed no library, and --uninstall left everything. A file the new version no longer
+    installs is removed."""
+    _need("gfortran", "pkg-config", _TOOLS[build])
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    args = ("--source", str(FIXTURE), "--build", build, "--prefix", str(prefix), "--fc", "gfortran")
+    assert _run(script, env, *args).returncode == 0
+    files = _files(prefix)
+    (manifest,) = (prefix / "share" / "demo").glob("*/manifest")
+    (prefix / "lib" / "old.a").write_text("of the previous version")
+    manifest.write_text(manifest.read_text() + "lib/old.a\n")
+    out = _run(script, env, *args)
+    assert out.returncode == 0 and "replacing the previous" in out.stderr, out.stderr
+    assert _files(prefix) == files
+    assert "-ldemo" in _flags(prefix) and any(f.startswith("-I") for f in _flags(prefix))
+    assert sorted(manifest.read_text().split()) == files
+    assert _run(script, env, "--uninstall", "--prefix", str(prefix)).returncode == 0
+    assert list(prefix.rglob("*")) == []
+
+
+def test_two_compilers_sharing_a_layout(tmp_path):
+    """A makefile's own install target writes the same lib/ and include/ for each compiler: the second pkg-config file is
+    complete, and removing one install keeps the files of the other, with <name>.pc its copy."""
+    _need("gfortran", "pkg-config", "make")
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    other = _wrapper(tmp_path, "9.9.9")
+    for fc in ("gfortran", other):
+        out = _run(script, env, "--source", str(FIXTURE), "--build", "make", "--prefix", str(prefix), "--fc", fc)
+        assert out.returncode == 0, out.stderr
+    assert "-ldemo" in _flags(prefix, "demo-gnu-9.9.9")
+    out = _run(script, env, "--uninstall", "--prefix", str(prefix), "--fc", other)
+    assert out.returncode == 0, out.stderr
+    assert (prefix / "lib" / "libdemo.a").is_file() and not (prefix / "lib/pkgconfig/demo-gnu-9.9.9.pc").exists()
+    (left,) = (prefix / "lib" / "pkgconfig").glob("demo-*.pc")
+    assert (prefix / "lib/pkgconfig/demo.pc").read_text() == left.read_text()
+    assert _run(script, env, "--uninstall", "--prefix", str(prefix)).returncode == 0
+    assert list(prefix.rglob("*")) == []
+
+
+def test_a_file_written_by_another_program_is_never_removed(tmp_path):
+    """Another program writes in the prefix during the build (~/.local is shared): the file was listed in the manifest,
+    so --uninstall deleted it."""
+    _need("gfortran", "make")
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    mine = prefix / "share" / "mine.txt"
+    fc = _wrapper(tmp_path, "9.9.9", extra=f"mkdir -p {mine.parent}; echo mine > {mine}")
+    env = _real_env(tmp_path)
+    out = _run(script, env, "--source", str(FIXTURE), "--build", "make", "--prefix", str(prefix), "--fc", fc)
+    assert out.returncode == 0 and mine.is_file(), out.stderr
+    assert "mine.txt" not in next((prefix / "share" / "demo").glob("*/manifest")).read_text()
+    assert _run(script, env, "--uninstall", "--prefix", str(prefix)).returncode == 0
+    assert _files(prefix) == ["share/mine.txt"]
+
+
+def test_a_failed_stage_is_shown_and_changes_nothing(tmp_path):
+    """The stage, the end of its log and the kept build directory are shown, exit 1; the previous install stays."""
+    _need("gfortran", "pkg-config", "make")
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    src = tmp_path / "broken"
+    shutil.copytree(FIXTURE, src)
+    args = ("--build", "make", "--prefix", str(prefix), "--fc", "gfortran")
+    assert _run(script, env, "--source", str(src), *args).returncode == 0
+    before = {f: (prefix / f).read_bytes() for f in _files(prefix)}
+    with (src / "src" / "demo.f90").open("a") as source:
+        source.write("not_fortran\n")
+    out = _run(script, env, "--source", str(src), *args)
+    assert out.returncode == 1 and "make failed" in out.stderr
+    assert "--- the end of" in out.stderr and "not_fortran" in out.stderr
+    (kept,) = [
+        line.split("build directory kept: ")[1] for line in out.stderr.splitlines() if "build directory kept" in line
+    ]
+    assert Path(kept, "install.log").is_file()
+    assert {f: (prefix / f).read_bytes() for f in _files(prefix)} == before
+
+
+def test_the_build_directory_is_removed_unless_kept(tmp_path):
+    _need("gfortran", "make")
+    script = _render(tmp_path)
+    env = {**_real_env(tmp_path), "TMPDIR": str(tmp_path / "tmp")}
+    (tmp_path / "tmp").mkdir()
+    args = ("--source", str(FIXTURE), "--build", "make", "--prefix", str(tmp_path / "prefix"), "--fc", "gfortran")
+    assert _run(script, env, *args).returncode == 0
+    assert list((tmp_path / "tmp").iterdir()) == []
+    out = _run(script, env, *args, "--keep")
+    assert out.returncode == 0 and "build directory kept" in out.stderr
+    assert len(list((tmp_path / "tmp").iterdir())) == 1
+
+
+def test_a_path_the_build_writes_in_its_own_pc_is_the_prefix(tmp_path):
+    """The build installs into a staging tree: what it writes of it in its own .pc is relocated to the prefix."""
+    _need("gfortran", "pkg-config", "make")
+    src = tmp_path / "src-pc"
+    shutil.copytree(FIXTURE, src)
+    with (src / "makefile").open("a") as makefile:
+        makefile.write(
+            "\tmkdir -p $(PREFIX)/lib/pkgconfig\n"
+            "\tprintf 'prefix=$(PREFIX)\\nName: demo\\nDescription: d\\nVersion: 1\\nLibs: -L$(PREFIX)/lib -ldemo\\n'"
+            " > $(PREFIX)/lib/pkgconfig/demo.pc\n"
+        )
+    prefix = tmp_path / "a.prefix+[x]"  # characters of a regular expression
+    out = _run(
+        _render(tmp_path),
+        _real_env(tmp_path),
+        *("--source", str(src), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran"),
+    )
+    assert out.returncode == 0, out.stderr
+    assert (prefix / "lib/pkgconfig/demo.pc").read_text().startswith(f"prefix={prefix}\n")
+
+
+def test_uninstalling_the_last_install_removes_the_private_fobis(tmp_path):
+    _need("gfortran", "make")
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    for fc in ("gfortran", _wrapper(tmp_path, "9.9.9")):
+        out = _run(script, env, "--source", str(FIXTURE), "--build", "make", "--prefix", str(prefix), "--fc", fc)
+        assert out.returncode == 0, out.stderr
+    venv = prefix / "share" / "demo" / "venv"
+    venv.mkdir()
+    (venv / "pyvenv.cfg").write_text("home = /usr\n")
+    _run(script, env, "--uninstall", "--prefix", str(prefix), "--fc", "gfortran")
+    assert venv.is_dir()  # the other install may need it
+    _run(script, env, "--uninstall", "--prefix", str(prefix))
+    assert list(prefix.rglob("*")) == []
+
+
+@pytest.mark.parametrize("build", ["fobis", "fpm"])
+def test_a_project_shipping_one_build_system(tmp_path, build):
+    """No --build: the only system is used, for real; the fobis project carries its dependency (src/third_party)."""
+    _need("gfortran", "pkg-config", _TOOLS[build])
+    src = tmp_path / "one"
+    (src / "src").mkdir(parents=True)
+    name = {"fobis": "fobos", "fpm": "fpm.toml"}[build]
+    shutil.copy(FIXTURE / name, src / name)
+    shutil.copy(FIXTURE / "src" / "demo.f90", src / "src" / "demo.f90")
+    if build == "fobis":
+        dep = src / "src" / "third_party" / "dep" / "src"
+        dep.mkdir(parents=True)
+        (dep / "dep.f90").write_text("module dep\ninteger, parameter :: forty_two = 42\nend module\n")
+        demo = src / "src" / "demo.f90"
+        demo.write_text(demo.read_text().replace("module demo\n", "module demo\nuse dep, only : forty_two\n", 1))
+    prefix = tmp_path / "prefix"
+    out = _run(
+        _render(tmp_path),
+        _real_env(tmp_path),
+        *("--source", str(src), "--prefix", str(prefix), "--fc", "gfortran"),
+    )
+    assert out.returncode == 0 and f"build system: {build} (available: {build})" in out.stderr, out.stderr
+    assert "-ldemo" in _flags(prefix)
+    if build == "fobis":
+        assert list(prefix.rglob("dep.mod"))

@@ -70,8 +70,14 @@ are listed in link order, each before the ones it needs (ordered by their symbol
 also installs the project's own CMake package, if it exports one: `find_package(<Name>)` with
 `CMAKE_PREFIX_PATH=<prefix>`.
 
+**Installing again** (an upgrade, another build system) replaces the install of the same compiler: every build installs
+into a staging tree first, and the prefix is written once everything is there. A failed build changes nothing in the
+prefix, the files the new version no longer installs are removed, and the manifest lists the files of this install only,
+whatever the prefix already had.
+
 **Removing it.** `--uninstall --prefix DIR` removes every file the manifest lists, and the directories left empty;
-with a compiler option, only that compiler's install.
+with a compiler option, only that compiler's install (a file another compiler's install lists too, with a layout that
+is not per compiler, stays). The private FoBiS goes with the last install.
 
 ## For the project: the `[installer]` section
 
