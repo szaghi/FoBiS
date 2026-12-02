@@ -4,6 +4,11 @@ All notable changes to FoBiS.py are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.1] — 2026-12-02
+### Fixed
+- **fobos**: A fobos on another Windows drive
+
+
 ## [4.0.0] — 2026-12-02
 ### Added
 - **installer**: Native libraries, link line, flags, data and a CMake package
