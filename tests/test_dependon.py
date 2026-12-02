@@ -67,9 +67,9 @@ def test_a_dependon_path_is_relative_to_its_fobos(projects, tmp_path):
     """dependon = ../lib/fobos is relative to the fobos that writes it (as a path= dependency), not to the directory
     fobis runs in: building the app from its parent directory used to look for ../lib/fobos next to the parent."""
     lib, app = projects
-    (app / "fobos").write_text(  # src is relative to where fobis runs (here the parent), dependon to this fobos
-        "[default]\ncompiler = gnu\ncflags = -c\nsrc = ./app/src/\nbuild_dir = ./app/\nobj_dir = ./app/obj/\n"
-        "mod_dir = ./app/mod/\ntarget = app/src/p.f90\ndependon = ../lib/fobos:static\n"
+    (app / "fobos").write_text(  # every path relative to this fobos (FoBiS 4.0, issue #207), dependon included
+        "[default]\ncompiler = gnu\ncflags = -c\nsrc = ./src/\nbuild_dir = ./\nobj_dir = ./obj/\n"
+        "mod_dir = ./mod/\ntarget = src/p.f90\ndependon = ../lib/fobos:static\n"
     )
     result = subprocess.run(
         [sys.executable, "-m", "fobis", "build", "--quiet", "-f", "app/fobos"],

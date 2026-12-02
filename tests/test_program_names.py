@@ -75,9 +75,10 @@ def test_the_name_of_a_build_output(program, output, mklib, expected, on):
         ("", ""),  # every program of the sources: no name
     ],
 )
-def test_the_output_name_of_a_mode(keys, expected, tmp_path, on):
+def test_the_output_name_of_a_mode(keys, expected, tmp_path, on, monkeypatch):
     (tmp_path / "fobos").write_text("[default]\nbuild_dir = build\n" + keys)
-    fobos = Fobos(SimpleNamespace(fobos=str(tmp_path / "fobos"), mode=None, lmodes=False, which="rule", **OPTIONS))
+    monkeypatch.chdir(tmp_path)  # next to the fobos: build_dir as written (FoBiS 4.0 makes it relative to the fobos)
+    fobos = Fobos(SimpleNamespace(fobos="fobos", mode=None, lmodes=False, which="rule", **OPTIONS))
     name = on("nt", fobos.get_output_name, toprint=False)
     assert name == (os.path.join("build", expected) if expected else "")
 

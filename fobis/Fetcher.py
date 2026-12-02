@@ -32,6 +32,7 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from . import fobos_paths
 from .utils import fobis_command, print_fake, syswork, tracked_mod_files
 
 
@@ -60,6 +61,9 @@ class Fetcher:
           function for printing warning messages
         """
         self.deps_dir = deps_dir
+        # the fobos's directory: the paths of the deps config are kept relative to it (issue #207), so a build run from
+        # another directory (-f DIR/fobos) reads what the fetch wrote; '' = the current directory
+        self.base_dir = ""
         self.print_n = print_n if print_n is not None else print_fake
         self.print_w = print_w if print_w is not None else print_fake
         self.failures: list[str] = []  # one line per dependency step that failed: fetch exits 1 when any did
@@ -586,7 +590,7 @@ class Fetcher:
                 entries[prefix + "src"].append(dep["path"])
         for key, values in entries.items():
             if values:
-                config.set("deps", key, " ".join(values))
+                config.set("deps", key, " ".join(self._stored(key, value) for value in values))
         config_path = os.path.join(self.deps_dir, self.DEPS_CONFIG_FILE)
         os.makedirs(self.deps_dir, exist_ok=True)  # path dependencies alone clone nothing into it
         with open(config_path, "w") as cfg_file:
@@ -890,11 +894,25 @@ class Fetcher:
         config = configparser.RawConfigParser()
         config.read(config_path)
         result = {}
-        if config.has_option("deps", "dependon"):
-            result["dependon"] = config.get("deps", "dependon").split()
-        if config.has_option("deps", "src"):
-            result["src"] = config.get("deps", "src").split()
-        for key in ("prefix", "dev_dependon", "dev_src", "dev_prefix"):
+        for key in ("dependon", "src", "prefix", "dev_dependon", "dev_src", "dev_prefix"):
             if config.has_option("deps", key):
-                result[key] = config.get("deps", key).split()
+                result[key] = [self._read(key, value) for value in config.get("deps", key).split()]
         return result
+
+    def _stored(self, key: str, entry: str) -> str:
+        """An entry of the deps config (a directory, FOBOS[:MODE], PREFIX=CLONE) with its paths relative to `base_dir`."""
+        return self._map(key, entry, lambda path: fobos_paths.rebase(path, "", self.base_dir))
+
+    def _read(self, key: str, entry: str) -> str:
+        """An entry of the deps config with its paths relative to the current directory (`_stored` undone)."""
+        return self._map(key, entry, lambda path: fobos_paths.rebase(path, self.base_dir))
+
+    @staticmethod
+    def _map(key: str, entry: str, change) -> str:
+        if key.endswith("prefix"):  # PREFIX=CLONE
+            prefix, _, clone = entry.partition("=")
+            return change(prefix) + "=" + change(clone)
+        if key.endswith("dependon") and not os.path.isabs(entry):  # FOBOS[:MODE]
+            path, colon, mode = entry.partition(":")
+            return change(path) + colon + mode
+        return change(entry)

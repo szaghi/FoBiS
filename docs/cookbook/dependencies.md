@@ -185,7 +185,7 @@ utils = path=../../libs/utils
 core  = path=../../libs/core :: use=fobos :: mode=lib
 ```
 
-Build from `apps/solver/`: the dependency paths are relative to the fobos, a mode's `src` to the current directory.
+Every path is relative to the fobos (`fobis build -f apps/solver/fobos` from the top works too).
 In the lock, both entries record the repository's commit and whether their own directory has uncommitted changes.
 
 ## A testing framework for the tests only

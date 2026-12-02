@@ -59,7 +59,8 @@ def test_get_targets_source_and_output():
         fobos = _make_fobos_with_targets(root, content)
         targets = fobos.get_targets()
         assert targets[0]["name"] == "solver"
-        assert targets[0]["source"] == "src/solver.F90"
+        # relative to the fobos (FoBiS 4.0), seen from the current directory
+        assert os.path.realpath(targets[0]["source"]) == os.path.realpath(os.path.join(root, "src/solver.F90"))
         assert targets[0]["output"] == "mysolver"
 
 

@@ -259,10 +259,13 @@ class FoBiSConfig:
             return
         from .utils import auto_discover_src
 
-        discovered = auto_discover_src(root=".")
+        root = self.fobos.project_dir() if self.fobos is not None else ""  # the fobos's directory (issue #207)
+        discovered = auto_discover_src(root=root or ".")
         if discovered:
             self.print_b("[auto-discover] src not set; scanning: " + ", ".join(discovered))
             self.cliargs.src = [os.path.normpath(d) for d in discovered]
+        elif root:
+            self.cliargs.src = [os.path.normpath(root)]
 
     def _load_fetched_deps(self) -> None:
         """
@@ -280,6 +283,7 @@ class FoBiSConfig:
 
         deps_dir = self.fobos.get_deps_dir()
         fetcher = Fetcher(deps_dir=deps_dir, print_n=self.print_b, print_w=self.print_r)
+        fetcher.base_dir = os.path.dirname(getattr(self.fobos, "filename", "") or "")
         config_file = os.path.join(deps_dir, ".deps_config.ini")
         config = fetcher.load_config() if os.path.exists(config_file) else {}
         # test-only deps: for the builds of fobis test (hidden --dev-deps), doctests and check (it scans the

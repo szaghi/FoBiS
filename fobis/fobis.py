@@ -852,6 +852,7 @@ def run_fobis_fetch_json(configuration):
     deps_info: list[dict] = []
     deps_dir = configuration.fobos.get_deps_dir()  # [dependencies] deps_dir: build reads the same one
     fetcher = Fetcher(deps_dir=deps_dir, print_n=collector.print_n, print_w=collector.print_w)
+    fetcher.base_dir = os.path.dirname(configuration.fobos.filename or "")
     try:
         deps_info = _fetch_dependencies(configuration, fetcher, collector.print_n, collector.print_w) or []
         if fetcher.failures:
@@ -890,6 +891,7 @@ def run_fobis_fetch(configuration):
 
     deps_dir = configuration.fobos.get_deps_dir()  # [dependencies] deps_dir: build reads the same one
     fetcher = Fetcher(deps_dir=deps_dir, print_n=configuration.print_b, print_w=configuration.print_r)
+    fetcher.base_dir = os.path.dirname(configuration.fobos.filename or "")
     if _fetch_dependencies(configuration, fetcher, configuration.print_b, configuration.print_r) is None:
         configuration.print_r("No [dependencies] section found in fobos file")
         return

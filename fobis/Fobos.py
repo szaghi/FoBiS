@@ -1212,7 +1212,20 @@ class Fobos:
                         setattr(cliargs, item[0], values)
                     else:
                         setattr(cliargs, item[0], item[1])
+            here = self.project_dir()
+            if here and "build_dir" in cliargs_dict and "build_dir" not in explicit:
+                if not self.fobos.has_option(self.mode, "build_dir"):  # the default build directory: next to the fobos
+                    cliargs.build_dir = here
         return
+
+    def project_dir(self) -> str:
+        """The fobos's directory, relative to the current one, when the 4.0 rule makes it the base of what the fobos
+        leaves unwritten too (the sources, the build directory): '' when it is the current directory, or the fobos is
+        read as written."""
+        here = os.path.dirname(self.filename or "")
+        if self._as_written or not self.fobos or not fobos_paths.RELATIVE_TO_FOBOS:
+            return ""
+        return "" if fobos_paths.rebase(".", here) == "." else os.path.relpath(here)
 
     def path_value(self, section: str, key: str, value: str) -> str:
         """
@@ -1388,6 +1401,8 @@ class Fobos:
             self._set_mode(mode=mode)
             if self.fobos.has_option(self.mode, option):
                 value = self.fobos.get(self.mode, option)
+                if option in fobos_paths.MODE_PATH_KEYS or option in fobos_paths.NAMED_FILE_KEYS:
+                    value = self.path_value(self.mode, option, value)  # as the current directory sees it
         if toprint:
             # self.print_w(value)
             print(value)

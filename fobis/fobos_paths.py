@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import re
 
-RELATIVE_TO_FOBOS = False
+RELATIVE_TO_FOBOS = True
 
 # the keys of a mode (a template, a [target.NAME] or [example.NAME] section) holding paths, one or several words
 MODE_PATH_KEYS = frozenset(

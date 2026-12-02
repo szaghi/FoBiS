@@ -280,24 +280,24 @@ Shadow builds (`--shadow`, in [Testing](./testing)) and the variants of `fobis a
 ## Run a fobos from another directory
 
 ```bash
-fobis build -f sub/fobos      # run from the directory above sub/
+fobis build -f sub/fobos      # run from the directory above sub/: builds sub/'s project, as fobis build in sub/
 ```
 
-FoBiS never looks for a fobos in another directory: `-f` names one. The paths a mode writes (`src`, `build_dir`,
-`include`, `exclude_dirs`, `lib_dir`, `libs`, `vlibs`, `preprocessor_dir`, `prefix`, a `target` with a directory)
-and those of `[dependencies] deps_dir`, `[test] test_dir`, `[verification] runs_dir`/`references_dir`/`bench_dir`
-and `[lint] baseline` are relative to the directory `fobis` runs in; `dependon`, `path=` dependencies and `[include]`
-paths are relative to the fobos. FoBiS 4.0 makes every path relative to the file it is written in, so each value whose
-meaning would change is reported once:
+FoBiS never looks for a fobos in another directory: `-f` names one. Every relative path a fobos writes is relative to
+the file it is written in, whatever directory `fobis` runs in: a mode's `src`, `build_dir`, `include`, `exclude_dirs`,
+`lib_dir`, `libs`, `vlibs`, `preprocessor_dir`, `prefix`, `dependon`, a `target` (or `[target.NAME] source`) with a
+directory; `[dependencies] deps_dir` and `path=` entries, `[test] test_dir`, `[verification] runs_dir`,
+`references_dir` and `bench_dir`, `[lint] baseline`, `[include]` paths. What the fobos leaves unwritten is next to it
+too: the sources (`src/`, `source/`, `app/`, else its directory), the build directory, `.fobis_deps`, `test/`.
 
-```text
-warning: fobos sub/fobos [debug] src: "./src" means ./src now and sub/src in FoBiS 4.0 (relative to the fobos): write ../src to keep this meaning, or run from sub/
-```
-
-- **Next to the fobos nothing changes**, with or without `-f`, and nothing is reported.
-- **A file the fobos includes** from another directory is reported too: from 4.0 its paths are relative to its own
-  directory.
-- **`exclude` and a `target` without a directory** name files wherever they lie: not paths.
+- **Paths given on the command line** (`--src`, `--build-dir`, `-f` itself) are relative to the current directory.
+- **A file the fobos includes** from another directory: its paths are relative to its own directory.
+- **`exclude` and a `target` without a directory** name files wherever they lie: not paths. `obj_dir`, `mod_dir` and
+  `output` are relative to `build_dir`.
+- **`fobis rule --get`** answers a path key as the current directory sees it (`sub/build/` from above `sub/`).
+- **Before FoBiS 4.0** these paths were relative to the current directory (only `dependon`, `path=` and `[include]`
+  were relative to the fobos); FoBiS 3.20 warns about each value whose meaning changes. A fobos run with `-f` from
+  another directory whose paths were written for that directory must be rewritten relative to the fobos.
 
 ## Build and run
 

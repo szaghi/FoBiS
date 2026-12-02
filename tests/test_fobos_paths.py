@@ -194,3 +194,97 @@ def test_an_included_file_in_another_directory(tmp_path, monkeypatch, capsys):
         assert section["src"] == "./src/" and section["dependon"] == "../lib/fobos:static"
         assert dependency == "path=../utils"
         assert sum("common/paths.ini" in m and "FoBiS 4.0" in m for m in messages) == 3, messages
+
+
+# -- the 4.0 rule: what the fobos leaves unwritten, and the fetched dependencies ----------------------------------------
+
+
+def test_the_unwritten_sources_and_build_directory_are_the_fobos(tmp_path, monkeypatch, capsys):
+    """A mode without src or build_dir builds the fobos's project, wherever fobis runs: its src/ found by the
+    auto-discovery, else its directory; the objects next to it."""
+    if not NEW_RULE:
+        pytest.skip("the 4.0 rule")
+    _project(tmp_path, "[default]\ncompiler = gnu\n")
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.src == ["sub"] and config.cliargs.build_dir == "sub"
+    (tmp_path / "sub" / "src").mkdir()
+    (tmp_path / "sub" / "src" / "m.f90").write_text("module m\nend module\n")
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.src == ["sub/src"]
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos", "--src", "elsewhere")
+    assert config.cliargs.src == ["elsewhere"]  # given on the command line: relative to the current directory
+    config, _ = _settings(tmp_path, monkeypatch, capsys, "sub")
+    assert config.cliargs.src == ["src"] and config.cliargs.build_dir == "."
+
+
+def test_a_build_from_another_directory_is_the_same_build(tmp_path, monkeypatch, capsys):
+    """fobis build -f sub/fobos from top/ builds what fobis build builds in sub/ (real gfortran)."""
+    import shutil
+    import subprocess
+    import sys
+
+    if not NEW_RULE or not shutil.which("gfortran"):
+        pytest.skip("the 4.0 rule, gfortran")
+    sub = tmp_path / "sub"
+    (sub / "src").mkdir(parents=True)
+    (sub / "src" / "m.f90").write_text("module m\ninteger, parameter :: answer = 42\nend module\n")
+    (sub / "src" / "p.f90").write_text("program p\nuse m\nprint '(I0)', answer\nend program\n")
+    (sub / "fobos").write_text("[default]\ncompiler = gnu\nsrc = ./src/\nbuild_dir = ./build/\ntarget = src/p.f90\n")
+    (tmp_path / "src").mkdir()  # the top's own src/, never read
+    (tmp_path / "src" / "broken.f90").write_text("this is not Fortran\n")
+    run = subprocess.run(
+        [sys.executable, "-m", "fobis", "build", "-f", "sub/fobos"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    program = sub / "build" / "p"
+    assert subprocess.run([str(program)], capture_output=True, text=True).stdout.strip() == "42"
+    again = subprocess.run([sys.executable, "-m", "fobis", "build"], cwd=sub, capture_output=True, text=True)
+    assert (
+        again.returncode == 0 and "Compiling src" not in again.stdout
+    )  # the same objects (the link command's paths differ)
+
+
+def test_fetched_dependencies_are_found_from_either_directory(tmp_path, monkeypatch):
+    """The deps config keeps its paths relative to the fobos: a build run from another directory than the fetch reads
+    them (they are unchanged when both run next to the fobos)."""
+    from fobis.Fetcher import Fetcher
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sub").mkdir()
+    fetcher = Fetcher(deps_dir="sub/deps")
+    fetcher.base_dir = "sub"
+    fetcher.save_config(
+        [
+            {"name": "a", "path": "sub/deps/a", "use": "sources"},
+            {"name": "b", "path": "sub/deps/b", "use": "fobos", "mode": "static"},
+            {"name": "c", "path": "sub/deps/c", "prefix": "sub/deps/.prefix/c"},
+        ]
+    )
+    text = (tmp_path / "sub" / "deps" / ".deps_config.ini").read_text()
+    assert "src = deps/a" in text and "dependon = deps/b/fobos:static" in text and "deps/.prefix/c=deps/c" in text
+    assert fetcher.load_config() == {
+        "src": ["sub/deps/a"],
+        "dependon": ["sub/deps/b/fobos:static"],
+        "prefix": ["sub/deps/.prefix/c=sub/deps/c"],
+    }
+    monkeypatch.chdir(tmp_path / "sub")
+    inside = Fetcher(deps_dir="deps")
+    assert inside.load_config()["src"] == ["deps/a"]
+
+
+def test_rule_get_answers_from_the_current_directory(tmp_path):
+    """fobis rule --get build_dir and --get-output-name name what the build writes, seen from where fobis runs."""
+    import subprocess
+    import sys
+
+    if not NEW_RULE:
+        pytest.skip("the 4.0 rule")
+    _project(tmp_path, "[default]\ncompiler = gnu\nbuild_dir = ./build/\ntarget = src/p.f90\n")
+
+    def get(*args, where="."):
+        command = [sys.executable, "-m", "fobis", "rule", *args]
+        return subprocess.run(command, cwd=tmp_path / where, capture_output=True, text=True).stdout.strip()
+
+    assert get("-f", "sub/fobos", "--get", "build_dir") == "sub/build/"
+    assert get("-f", "sub/fobos", "--get-output-name") == os.path.normpath("sub/build/p")
+    assert get("--get", "build_dir", where="sub") == "./build/"
