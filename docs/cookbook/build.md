@@ -627,6 +627,9 @@ flags, and every file was compiled again.
   objects it did not reach with the old flags, and the next build no longer sees a change. Rerun with
   `--force-compile`.
 - **Link flags are not compared.**
+- **Only a build that compiles reads and writes it:** `fobis rule` (a rule, or a query such as `--get build_dir`), the
+  Makefile export, `--lmodes` and `fobis introspect` leave it as the last build wrote it. The same holds for the md5
+  of the volatile libraries (`vlibs`, `ext_vlibs`).
 
 ## Rebuild after changing the compiler
 

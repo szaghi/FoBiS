@@ -5548,7 +5548,7 @@ def _introspect_compile_commands(configuration):
     if getattr(cliargs, "variant", None):
         args += ["--variant", cliargs.variant, "--variant-cflags", cliargs.variant_cflags or ""]
         args += ["--variant-lflags", cliargs.variant_lflags or ""]
-    build = FoBiSConfig(fake_args=args)
+    build = FoBiSConfig(fake_args=args, compiles=False)
     build.print_b = lambda *a, **k: None
     build.print_r = configuration.print_r
     builder = Builder(cliargs=build.cliargs, print_n=build.print_b, print_w=build.print_r)

@@ -90,14 +90,13 @@ def test_dependon_paths_take_no_carriage_return(monkeypatch, tmp_path):
 
     from fobis import FoBiSConfig as config_module
 
-    answers = {"build_dir": (0, "lib\r\n"), "mod_dir": (0, "\r\n"), "--get-output-name": (0, "lib/libfigure.a\r\n")}
+    answers = {"build_dir": b"lib\r\n", "mod_dir": b"\r\n", "--get-output-name": b"lib/libfigure.a\r\n"}
 
-    def fake_syswork(cmd):
-        if "build" in cmd and "rule" not in cmd:
-            return 0, ""
-        return answers[cmd[-1]]
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, stdout=answers[cmd[-1]], stderr=b"")
 
-    monkeypatch.setattr(config_module, "syswork", fake_syswork)
+    monkeypatch.setattr(config_module, "syswork", lambda cmd: (0, ""))
+    monkeypatch.setattr(config_module.subprocess, "run", fake_run)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "dep").mkdir()
     captured = []
@@ -109,3 +108,85 @@ def test_dependon_paths_take_no_carriage_return(monkeypatch, tmp_path):
     build_dir, mod_dir, (library, _) = captured[0]
     assert "\r" not in build_dir + mod_dir + library
     assert mod_dir == os.path.normpath("dep/lib/mod") and library == os.path.normpath("dep/lib/libfigure.a")
+
+
+def _fobis(cwd, *args):
+    return subprocess.run([sys.executable, "-m", "fobis", *args], cwd=cwd, capture_output=True, text=True, check=False)
+
+
+def test_a_dependency_with_cflags_heritage_is_located_and_built_once(projects):
+    """Issue #220: each query of the dependency's fobos ran the cflags-heritage check with its own flags (a query has no
+    build profile), printed the notice into the answer and rewrote the record, so the module path was the notice's text
+    and every build of the dependency recompiled everything."""
+    lib, app = projects
+    (lib / "fobos").write_text(
+        "[modes]\nmodes = static\n\n[template-lib]\ncflags_heritage = True\n\n[static]\ntemplate = template-lib\n"
+        "compiler = gnu\ncflags = -c\nbuild_profile = debug\nsrc = ./src/\nbuild_dir = ./build/\ntarget = src/m.f90\n"
+        "mklib = static\noutput = libm.a\n"
+    )
+    record = ".m.f90.cflags.heritage"
+    first = _build(app)
+    assert first.returncode == 0, first.stdout + first.stderr
+    flags = (lib / "build" / record).read_text()
+    assert "-g" in flags  # the build's flags, the profile's included
+    obj = lib / "build" / "obj" / "m.o"
+    before = _mtime(obj)
+    second = _build(app)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "heritages" not in first.stdout + second.stdout
+    assert _mtime(obj) == before and (lib / "build" / record).read_text() == flags
+
+
+def test_a_query_or_a_makefile_export_records_nothing(projects):
+    """rule and the Makefile export compile nothing: neither the cflags record nor a volatile library's md5 is theirs to
+    write (a build after them would miss the change)."""
+    lib, _ = projects
+    (lib / "vol.a").write_text("one")
+    fobos = lib / "fobos"
+    fobos.write_text(fobos.read_text() + "cflags_heritage = True\nvlibs = vol.a\n")
+    assert _fobis(lib, "build", "--quiet").returncode == 0
+    records = [lib / "build" / ".m.f90.cflags.heritage", lib / "build" / ".vol.a.md5"]
+    assert all(r.is_file() for r in records)
+    written = [r.read_text() for r in records]
+    fobos.write_text(fobos.read_text().replace("cflags = -c", "cflags = -c -O2"))
+    (lib / "vol.a").write_text("two")
+    for args in (
+        ["rule", "--get", "build_dir"],
+        ["rule", "--get-output-name"],
+        ["rule", "--ls"],
+        ["build", "--makefile", "makefile.gnu"],
+        ["build", "--lmodes"],
+        ["introspect", "--compile-commands"],
+    ):
+        result = _fobis(lib, *args)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert [r.read_text() for r in records] == written, args
+    obj = lib / "build" / "obj" / "m.o"
+    before = _mtime(obj)
+    result = _fobis(lib, "build")
+    assert result.returncode == 0 and "heritages" in result.stdout and "vol.a is changed" in result.stdout
+    assert _mtime(obj) > before
+
+
+def test_the_answer_of_a_query_is_alone_on_stdout(projects):
+    """A warning of the fobos (an inline comment in a value) is on stderr when stdout is the answer, and a query that
+    fails stops the build with its message."""
+    lib, _ = projects
+    fobos = lib / "fobos"
+    fobos.write_text(fobos.read_text().replace("cflags = -c\n", "cflags = -c ; compile only\n"))
+    for args, answer in ((["--get", "build_dir"], "./build/"), (["--get-output-name"], "build/libm.a")):
+        result = _fobis(lib, "rule", *args)
+        assert result.returncode == 0 and os.path.normpath(result.stdout.strip()) == os.path.normpath(answer)
+        assert "is part of the value" in result.stderr
+
+
+def test_a_failed_query_stops_the_build(monkeypatch, capsys):
+    import argparse
+
+    from fobis import FoBiSConfig as config_module
+
+    config = config_module.FoBiSConfig.__new__(config_module.FoBiSConfig)
+    config.cliargs = argparse.Namespace(which="build", json_output=True)
+    with pytest.raises(SystemExit) as stop:
+        config._query_dependency([sys.executable, "-c", "import sys; sys.stderr.write('no such mode'); sys.exit(3)"])
+    assert stop.value.code == 3 and "no such mode" in capsys.readouterr().err

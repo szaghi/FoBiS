@@ -23,6 +23,7 @@ FoBiSConfig.py, module definition of FoBiS.py configuration.
 import hashlib
 import os
 import re
+import subprocess
 import sys
 from typing import Any
 
@@ -50,8 +51,15 @@ class FoBiSConfig:
     FoBiS configuration class handling.
     """
 
-    def __init__(self, fake_args: list[str] | None = None) -> None:
+    def __init__(self, fake_args: list[str] | None = None, compiles: bool = True) -> None:
         """
+        Parameters
+        ----------
+        fake_args : {None}
+          the command's arguments, the command line's by default
+        compiles : {True}
+          False for the settings of a build that is not run: it records nothing (see `_records_build`)
+
         Attributes
         ----------
         cliargs : argparse.ArgumentParser()
@@ -61,6 +69,7 @@ class FoBiSConfig:
         colors : {Colors()}
           Colors object
         """
+        self._compiles = compiles
         _shared = {}
         _args = _normalize_args(fake_args if fake_args is not None else sys.argv[1:])
         _result = _CliRunner().invoke(_fobis_app, _args, obj=_shared)
@@ -107,13 +116,22 @@ class FoBiSConfig:
             self.cliargs.lib = os.path.normpath(self.cliargs.lib)
             self.cliargs.include = os.path.normpath(self.cliargs.include)
 
+    @property
+    def _records_build(self) -> bool:
+        """This command compiles, so the records the next build compares with (the cflags of ``cflags_heritage``, the
+        md5 of the volatile libraries) are its own to check and write. A rule, a query (``rule --get``), the list of
+        the modes, the Makefile export and ``introspect`` compile nothing: recording theirs would make the next build
+        miss a change, or see one that is not there (issue #220)."""
+        cliargs = self.cliargs
+        return self._compiles and cliargs.which == "build" and not (cliargs.lmodes or cliargs.makefile)
+
     def _check_cflags_heritage(self) -> None:
         """
         Check the heritage of cflags: if a file named '.cflags.heritage' is found into the root dir FoBiS.py is runned that file
         is sourced and compared with the actual cflags and in case they differ the project is forced to be recompiled. The actual cflags are saved,
-        in any case, into that file.
+        in any case, into that file. Only for a build that compiles (`_records_build`).
         """
-        if self.cliargs.which == "build" or self.cliargs.which == "rule":
+        if self._records_build:
             if self.cliargs.cflags_heritage:
                 cflags = Builder.get_cflags(cliargs=self.cliargs)
                 c_compiler = Compiler(cliargs=self.cliargs)
@@ -148,7 +166,7 @@ class FoBiSConfig:
         self._sanitize_paths()
         self._auto_discover_src()
         self._check_cflags_heritage()
-        if self.cliargs.which == "build" or self.cliargs.which == "rule":
+        if self._records_build:
             if len(self.cliargs.vlibs) > 0:
                 self._check_vlibs_md5sum()
             if len(self.cliargs.ext_vlibs) > 0:
@@ -485,6 +503,21 @@ class FoBiSConfig:
         self._add_lib_dir_paths(add_paths=add_paths)
         self._add_ext_libs_paths(add_paths=add_paths)
 
+    def _query_dependency(self, command: list[str]) -> str:
+        """
+        Return the answer of a query of a dependency's fobos (``fobis rule --get ...``), without its white space (on
+        Windows it ends in a carriage return). Its stdout only: a notice is on stderr, and is not the answer (issue #220:
+        the cflags-heritage notice became part of the include path).
+        """
+        query = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+        answer, notices = (
+            str(stream, encoding="UTF-8", errors="replace").strip() for stream in (query.stdout, query.stderr)
+        )
+        if query.returncode != 0:
+            self.print_r(f"Error: {' '.join(command)} failed (exit status {query.returncode})\n{notices or answer}")
+            sys.exit(query.returncode)
+        return answer
+
     def _check_interdependent_fobos(self) -> None:
         """
         Check interdependency project by its fobos.
@@ -515,30 +548,33 @@ class FoBiSConfig:
                         self.print_b("Building dependency " + fobos_file + " into " + fobos_path + " with default mode")
                     quiet = ["--quiet"] if getattr(self.cliargs, "quiet", False) else []
                     result = syswork([*fobis, "build", *selection, *quiet])
-                    dbld = syswork([*fobis, "rule", *selection, "--get", "build_dir"])
-                    dmod = syswork([*fobis, "rule", *selection, "--get", "mod_dir"])
-                    output = syswork([*fobis, "rule", *selection, "--get-output-name"])
-                    os.chdir(old_pwd)
                     self.print_b(result[1])
                     if result[0] != 0:
+                        os.chdir(old_pwd)
                         sys.exit(result[0])
+                    dbld = self._query_dependency([*fobis, "rule", *selection, "--get", "build_dir"])
+                    dmod = self._query_dependency([*fobis, "rule", *selection, "--get", "mod_dir"])
+                    output = self._query_dependency([*fobis, "rule", *selection, "--get-output-name"])
+                    os.chdir(old_pwd)
                     # a mode that does not set them uses build's defaults: before, the include path missed the mod/
-                    build_dir = dbld[1].strip() or "./"
-                    mod_dir = dmod[1].strip() or "./mod/"
+                    build_dir = dbld or "./"
+                    mod_dir = dmod or "./mod/"
                     add_paths.append(
                         [
                             os.path.normpath(os.path.join(fobos_path, build_dir)),
                             os.path.normpath(os.path.join(fobos_path, build_dir, mod_dir)),
-                            [os.path.normpath(os.path.join(fobos_path, output[1].strip())), linking],
+                            [os.path.normpath(os.path.join(fobos_path, output)), linking],
                         ]
                     )
                 self._add_auxiliary_paths(add_paths)
 
     @property
     def machine_output(self) -> bool:
-        """The command writes one machine-readable document on stdout (``--json``, ``--format json/sarif``):
-        messages and warnings must go to stderr, never in front of it."""
+        """The command's stdout is data (one document, ``--json``, ``--format json/sarif``; the answer of ``rule --get``
+        and ``--get-output-name``): messages and warnings must go to stderr, never in front of it."""
         cliargs = self.cliargs
+        if getattr(cliargs, "which", "") == "rule" and (cliargs.get or cliargs.get_output_name):
+            return True
         formats = (getattr(cliargs, "merge_format", ""), getattr(cliargs, "testgen_format", ""))
         return (
             bool(getattr(cliargs, "json_output", False))
