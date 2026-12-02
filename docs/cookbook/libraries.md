@@ -359,8 +359,9 @@ fobis rule --is-float128-kind-supported             # also --is-ascii-kind-suppo
 - **The kind checks** compile and run a small program with the mode's compiler, in its build directory.
 - **`--ford PROJECT.md`** runs FORD on a project file, and exits 1 when FORD fails or is not installed.
 - **`--gcov-analyzer DIR [--gcov-analyzer SUMMARY]`** reads every `.gcov` file under the current directory and
-  writes `DIR/<file>.gcov.md` for each, plus `DIR/SUMMARY.md` with tables and Mermaid pie charts. `fobis coverage`
-  is the complete report: [Testing](./testing).
+  writes `DIR/<file>.gcov.md` for each, plus `DIR/SUMMARY.md` with tables and Mermaid pie charts, each file's heading
+  a Markdown link to its page (publish the pages with the summary). `fobis coverage` is the complete report:
+  [Testing](./testing).
 
 ## Export a GNU Makefile
 

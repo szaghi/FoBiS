@@ -27,6 +27,7 @@ import re
 import shutil
 import sys
 from types import SimpleNamespace
+from urllib.parse import quote
 
 from . import compile_commands
 from .Builder import Builder
@@ -2406,10 +2407,17 @@ def gcov_analyzer(configuration):
             graphs=True,
         )
     if len(gcovs) > 0 and len(configuration.cliargs.gcov_analyzer) > 1:
+        summary_page = os.path.join(
+            configuration.cliargs.gcov_analyzer[0], configuration.cliargs.gcov_analyzer[1] + ".md"
+        )
         string = []
         string.append("### " + configuration.cliargs.gcov_analyzer[1] + "\n")
         for gcov in gcovs:
-            string.append("\n#### [[" + os.path.basename(gcov.filename) + "]]\n\n")
+            # a standard link to the per-file page, with its .md suffix: GitHub, VitePress, MkDocs and Obsidian follow it
+            page = os.path.basename(gcov.filename)
+            target = os.path.join(configuration.cliargs.gcov_analyzer[0], page + ".md")
+            link = quote(os.path.relpath(target, os.path.dirname(summary_page)).replace(os.sep, "/"))
+            string.append("\n#### [" + os.path.splitext(page)[0] + "](" + link + ")\n\n")
             if gcov.l_pie_url or gcov.p_pie_url:
                 string.append(gcov.l_pie_url + "\n" + gcov.p_pie_url + "\n")
             if gcov.metrics["coverage"]:
@@ -2466,9 +2474,7 @@ def gcov_analyzer(configuration):
                         gcov.metrics["procedures"][2],
                     )
                 )
-        with open(
-            os.path.join(configuration.cliargs.gcov_analyzer[0], configuration.cliargs.gcov_analyzer[1] + ".md"), "w"
-        ) as summary:
+        with open(summary_page, "w") as summary:
             summary.writelines(string)
 
 

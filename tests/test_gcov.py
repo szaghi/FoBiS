@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from urllib.parse import unquote
+
 from fobis.Gcov import Gcov, _mermaid_pie
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -223,3 +226,43 @@ def test_gcov_save_default_output_path(tmp_path, monkeypatch):
     g.parse()
     g.save()  # no output= → uses basename-derived filename in cwd
     assert (tmp_path / "mymodule.gcov-report.md").exists()
+
+
+# ── fobis rule --gcov-analyzer ─────────────────────────────────────────────────
+
+
+def _analyze(tmp_path, monkeypatch, *args):
+    from fobis.fobis import run_fobis
+
+    (tmp_path / "fobos").write_text("[default]\ncompiler = gnu\n")
+    monkeypatch.chdir(tmp_path)
+    run_fobis(fake_args=["rule", *[word for arg in args for word in ("--gcov-analyzer", arg)]])
+
+
+def _links(page):
+    """The targets of the headings' links, as files."""
+    return [
+        (page.parent / unquote(t)).resolve()
+        for t in re.findall(r"^#### \[[^\]]*\]\(([^)]*)\)$", page.read_text(), re.M)
+    ]
+
+
+def test_summary_links_the_per_file_pages(tmp_path, monkeypatch):
+    """Issue #221: the headings were [[wikilinks]], text for every renderer but Obsidian."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    for name in ("app.F90.gcov", "a b (c).f90.gcov"):  # a blank and parentheses end a link's target unless quoted
+        (tmp_path / name).write_text(_GCOV_CONTENT)
+    _analyze(tmp_path, monkeypatch, "reports", "summary")
+    text = (reports / "summary.md").read_text()
+    assert "[[" not in text and "#### [app.F90](app.F90.gcov.md)" in text
+    links = _links(reports / "summary.md")
+    assert len(links) == 2 and all(link.is_file() for link in links)
+
+
+def test_summary_in_a_subdirectory_links_the_per_file_pages(tmp_path, monkeypatch):
+    (tmp_path / "reports" / "pages").mkdir(parents=True)
+    (tmp_path / "app.F90.gcov").write_text(_GCOV_CONTENT)
+    _analyze(tmp_path, monkeypatch, "reports", "pages/summary")
+    (link,) = _links(tmp_path / "reports" / "pages" / "summary.md")
+    assert link == (tmp_path / "reports" / "app.F90.gcov.md").resolve() and link.is_file()
