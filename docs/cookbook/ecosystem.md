@@ -388,7 +388,8 @@ regenerates `CHANGELOG.md` with git-cliff, updates `VERSION` (and the `fpm.toml`
 [release hook](#a-release-hook-for-the-project-s-own-files) when it has one, commits, tags and pushes.
 `scripts/run_tests.sh` runs every test binary in `exe/`: those named `*mpi*` under `mpirun -np N` (`--np N`, default
 2), the others directly; a `*_xfail_*` test must fail, a test with a `<name>.result` file (the doctests) must print
-that result, and `--vmem KB` caps each test's virtual memory.
+that result, and `--vmem KB` caps each test's virtual memory. `--exe-dir DIR` runs another directory's binaries instead
+of `exe/` (the `exe-r4/` of single-precision modes, say); it must exist.
 
 The variables come from the fobos `[project]` section, then from git:
 
@@ -485,9 +486,10 @@ matrix_msys2_packages = sdl3 mesa
   regeneration needs first (another project built, a tool) goes in the script. The doctests themselves run in CI, so
   `doctests-sync.yml` only checks that the committed ones match the sources.
 - **The matrix script** is `scripts/ci/matrix.sh` unless `matrix_script` names another: `sync` (or `init`) creates a
-  default one once when it is missing (build the fobos mode `tests-$TOOLCHAIN_FAMILY`, with the family `gnu`, `nvf`
+  default one once when it is missing (`fobis fetch`, as the CI does, then build the fobos mode `tests-$TOOLCHAIN_FAMILY`, with the family `gnu`, `nvf`
   or `intel` of the toolchain, then `scripts/run_tests.sh`), and it is the project's from then on. With another
-  `matrix_script`, that script is yours to write. It gets the toolchain's
+  `matrix_script`, that script is yours to write. A script that fetches nothing in a project with `[dependencies]` (one
+  created before `fobis fetch` was in it) fails every matrix job: `scaffold status` prints a `HINT` line. It gets the toolchain's
   environment: `FC`, `CC`, `CXX`, `TOOLCHAIN`, `TOOLCHAIN_OS`, `TOOLCHAIN_FAMILY`.
 - **A hand-written workflow with the same name** while its key is unset is `UNMANAGED`: set the key, then `sync`
   replaces it, or list it in `skip` to keep it yours.

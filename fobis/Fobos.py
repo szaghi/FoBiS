@@ -1450,7 +1450,8 @@ class Fobos:
           'toolchain' is unset; 'deprecated' (list of str): a notice per
           deprecated key in use; 'skip' (list of str): globs of the managed
           files the project owns (deliberately customised), which scaffold never
-          writes.
+          writes; 'fetched_dependencies' (bool): the fobos declares dependencies
+          ``fobis fetch`` clones (not only ``path=`` ones).
 
         A toolchain id other than ``<os>-<family>`` (os linux, macos, windows),
         or a toolchain_image whose tag is not a fortran-toolchains one, is a
@@ -1459,6 +1460,9 @@ class Fobos:
         config: dict[str, Any] = dict(self._SCAFFOLD_KEYS)
         config["deprecated"] = []
         config["skip"] = []
+        config["fetched_dependencies"] = any(
+            not spec.split("::")[0].strip().startswith("path=") for spec in self.get_dependencies().values()
+        )
         if self.fobos and self.fobos.has_section("scaffold"):
             for key in self._SCAFFOLD_KEYS:
                 if self.fobos.has_option("scaffold", key):

@@ -739,6 +739,24 @@ class Scaffolder:
                 states.append((dest, "ok"))
         return states
 
+    def hints(self):
+        """
+        Return what the project's own files should change: advice, not drift (the scaffold never writes them).
+
+        The matrix script of a project with dependencies must fetch them: the scripts created before GH #219 do not, and
+        every job of the matrix fails at the first ``use`` of a dependency.
+        """
+        script = self.config.get("matrix_script")
+        if not (self.config.get("matrix") and script and self.config.get("fetched_dependencies")):
+            return []
+        path = os.path.join(self.cwd, script)
+        if not os.path.isfile(path):
+            return []
+        code = [line.split("#", 1)[0] for line in self._read_file(path).splitlines()]
+        if any(re.search(r"\bfetch\b", line) for line in code):
+            return []
+        return [f"{script} does not fetch the fobos [dependencies]: add `fobis fetch` before its build"]
+
     def status(self, files_glob=None, strict=False):
         """
         Show drift report: OK, OUTDATED, or MISSING for each managed file.
@@ -754,6 +772,8 @@ class Scaffolder:
         # a deprecated fobos [scaffold] key still in use: a warning, not drift (the rendered files are the same)
         for notice in self.config.get("deprecated", []):
             self.print_w(f"  DEPRECATED [scaffold] {notice}")
+        for hint in self.hints():
+            self.print_w(f"  HINT     {hint}")
         for dest, state in self.drift(files_glob=files_glob):
             if state == "ok":
                 self.print_n(f"  OK       {dest}")

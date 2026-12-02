@@ -6,9 +6,10 @@
 #   -m, --vmem KB  Cap the virtual memory of every test at KB kilobytes (`ulimit -v`), so that a test
 #                  exhausting the memory fails instead of swamping the machine (default: no cap). MPI
 #                  runtimes reserve much virtual memory: give MPI tests a generous cap.
-#   -e, --exe-dir DIR  Directory of the test binaries (default: exe).
+#   -e, --exe-dir DIR  Directory of the test binaries (default: exe), e.g. the exe-r4 of the single-precision modes.
+#                      It must exist: a misspelled one would pass with no test run.
 #
-# Execution by binary name:
+# Execution by binary name (exe/ stands for the directory of the test binaries):
 #   exe/*mpi*     — MPI test: run under `mpirun -np N` (N from --np, default 2).
 #   exe/*         — serial test: run directly.
 # A project with no *mpi* binaries therefore runs entirely serially, with or
@@ -33,16 +34,21 @@
 NP=2
 VMEM=''
 EXE=exe
+EXE_GIVEN=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --np | -n ) NP="$2"; shift 2 ;;
     --vmem | -m ) VMEM="$2"; shift 2 ;;
-    --exe-dir | -e ) EXE="${2%/}"; shift 2 ;;
+    --exe-dir | -e ) EXE="${2%/}"; EXE="${EXE#./}"; EXE_GIVEN=1; shift 2 ;;
     * ) printf "Unknown argument: %s\n" "$1" >&2; exit 2 ;;
   esac
 done
 if [[ -n "$VMEM" && ! "$VMEM" =~ ^[0-9]+$ ]]; then
   printf "Invalid --vmem: %s (kilobytes expected)\n" "$VMEM" >&2; exit 2
+fi
+
+if [[ -n "$EXE_GIVEN" && ! -d "$EXE" ]]; then
+  printf "No directory %s (--exe-dir)\n" "$EXE" >&2; exit 2
 fi
 
 if [[ -t 1 ]]; then

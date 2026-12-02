@@ -490,6 +490,8 @@ def cmd_ecosystem_scaffold_status(
         typer.echo(f"{name}: {'in sync' if not bad else f'{len(bad)} not in sync'}")
         for notice in scaffolder.config.get("deprecated", []):  # a warning, not drift
             typer.echo(f"  {'DEPRECATED':<9} [scaffold] {notice}")
+        for hint in scaffolder.hints():
+            typer.echo(f"  {'HINT':<9}{hint}")
         for dest, state in bad:
             typer.echo(f"  {state.upper():<9}{dest}")
         for dest in skipped:

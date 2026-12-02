@@ -43,6 +43,18 @@ def _make_scaffolder(tmp_path, vars_dict=None):
     return s, messages
 
 
+def _scaffold_config(project):
+    """The [scaffold] configuration of the project's fobos."""
+    from argparse import Namespace
+
+    from fobis.Fobos import Fobos
+
+    args = Namespace(
+        fobos=str(project / "fobos"), fobos_case_insensitive=False, mode=None, lmodes=False, which="scaffold"
+    )
+    return Fobos(cliargs=args).get_scaffold_config()
+
+
 # ── Module-level helpers ───────────────────────────────────────────────────────
 
 
@@ -928,6 +940,108 @@ def test_run_tests_sh_caps_virtual_memory(tmp_path):
     r = subprocess.run(["bash", str(script), "--vmem", "4G"], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 2
     assert "Invalid --vmem" in r.stderr
+
+
+def test_run_tests_sh_runs_another_directory(tmp_path):
+    """--exe-dir DIR runs the binaries of DIR only, a trailing slash accepted, and looks for no expected result in it; a
+    directory that does not exist is an error (it passed with no test run). GH #219."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import fobis
+
+    script = tmp_path / "run_tests.sh"
+    shutil.copy(Path(fobis.__file__).parent / "scaffolds" / "verbatim" / "scripts" / "run_tests.sh", script)
+    for directory, name in (("exe", "double"), ("exe-r4", "single")):
+        (tmp_path / directory).mkdir()
+        test = tmp_path / directory / f"{name}_test"
+        test.write_text("#!/bin/bash\necho ok\n")
+        test.chmod(0o755)
+        (tmp_path / directory / f"{name}_test.result").write_text("not ok\n")  # a build product, not a reference
+
+    def run(*args):
+        return subprocess.run(["bash", str(script), *args], cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    for args in (("--exe-dir", "exe-r4"), ("--exe-dir", "exe-r4/"), ("-e", "./exe-r4/")):
+        out = run(*args)
+        assert out.returncode == 0 and "single_test" in out.stdout and "double" not in out.stdout, (args, out.stdout)
+    out = run()
+    assert out.returncode == 0 and "double_test" in out.stdout and "single" not in out.stdout
+    out = run("--exe-dir", "exe-r8")
+    assert out.returncode == 2 and "No directory exe-r8" in out.stderr
+
+
+def test_matrix_sh_fetches_the_dependencies(tmp_path):
+    """The generated scripts/ci/matrix.sh runs on a fresh checkout of a project with a dependency (GH #219): without its
+    fetch, every matrix job failed at the first use of the dependency. Real git and gfortran."""
+    import shutil
+    import subprocess
+    import sys
+
+    if not (shutil.which("gfortran") and shutil.which("git")):
+        pytest.skip("gfortran and git")
+
+    def git(cwd, *args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", *identity, *args], cwd=cwd, check=True, capture_output=True)
+
+    dep = tmp_path / "dep"
+    (dep / "src").mkdir(parents=True)
+    (dep / "src" / "answers.f90").write_text("module answers\ninteger, parameter :: answer = 42\nend module\n")
+    git(dep, "init", "-q")
+    git(dep, "add", ".")
+    git(dep, "commit", "-q", "-m", "one")
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "t.f90").write_text("program t\nuse answers\nif (answer /= 42) error stop\nend program\n")
+    (project / "fobos").write_text(
+        f"[scaffold]\nmatrix = linux-gnu\n\n[dependencies]\ndeps_dir = third_party\ndep = {dep.as_uri()}\n\n"
+        "[modes]\nmodes = tests-gnu\n\n[tests-gnu]\ncompiler = gnu\ncflags = -c\nbuild_dir = exe\n"
+        "src = ./src/ third_party/dep/\n"
+    )
+    s, _ = _make_scaffolder(project)
+    s.config = _scaffold_config(project)
+    s.init(yes=True)
+    text = (project / "scripts/ci/matrix.sh").read_text(encoding="utf-8")
+    assert text.index("fobis fetch") < text.index("fobis build")
+    assert s.hints() == []
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "fobis").write_text(f'#!/bin/sh\nexec "{sys.executable}" -m fobis "$@"\n')
+    (stub / "fobis").chmod(0o755)
+    env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}", "FC": "gfortran", "HOME": str(tmp_path)}
+    env |= {"TOOLCHAIN": "linux-gnu", "TOOLCHAIN_OS": "linux", "TOOLCHAIN_FAMILY": "gnu"}
+
+    def matrix():
+        return subprocess.run(
+            ["bash", "scripts/ci/matrix.sh"], cwd=project, env=env, capture_output=True, text=True, check=False
+        )
+
+    out = matrix()
+    assert out.returncode == 0 and "1/1 passed" in out.stdout, out.stdout + out.stderr
+    # an older script: the matrix fails, and status says why
+    (project / "scripts/ci/matrix.sh").write_text(text.replace("fobis fetch #", "#"), encoding="utf-8")
+    shutil.rmtree(project / "third_party")
+    shutil.rmtree(project / "exe")
+    assert matrix().returncode != 0
+    (hint,) = s.hints()
+    assert "scripts/ci/matrix.sh does not fetch" in hint
+
+
+def test_no_hint_without_a_fetched_dependency(tmp_path):
+    """A project with path= dependencies only, or no matrix, is not told to fetch."""
+    (tmp_path / "scripts" / "ci").mkdir(parents=True)
+    (tmp_path / "scripts" / "ci" / "matrix.sh").write_text("# fobis fetch\nfobis build\n")
+    for matrix, spec, hinted in (
+        ("matrix = linux-gnu", "path=../dep", 0),
+        ("", "https://github.com/o/dep", 0),
+        ("matrix = linux-gnu", "https://github.com/o/dep :: tag=v1", 1),
+    ):
+        (tmp_path / "fobos").write_text(f"[scaffold]\n{matrix}\n\n[dependencies]\ndeps_dir = deps\ndep = {spec}\n")
+        s, _ = _make_scaffolder(tmp_path)
+        s.config = _scaffold_config(tmp_path)
+        assert len(s.hints()) == hinted
 
 
 # ── Scaffolder `patched` category ─────────────────────────────────────────────
