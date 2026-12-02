@@ -152,8 +152,16 @@ other_manifests() { # the manifests of the project's other compilers: other_mani
   local m
   for m in "$SHARE"/*/manifest; do if [ -f "$m" ] && [ "$m" != "$1" ]; then printf '%s\n' "$m"; fi; done
 }
+MANIFEST_HEADER='# the files of one staged install, relative to the prefix'
 remove_install() { # remove the files one manifest lists, but those another compiler's install lists too (a build whose
-  local f d dirs kept='' m tag=''    # layout is not per compiler), and the directories left empty: remove_install MANIFEST
+  # layout is not per compiler), and the directories left empty: remove_install MANIFEST [replace]
+  local f d dirs kept='' m tag='' own='' current="$PREFIX/lib/pkgconfig/$LOWER_NAME.pc" mine
+  # <name>.pc is this install's: it must become another's (an install of another compiler keeps its own)
+  mine="$PREFIX/lib/pkgconfig/$LOWER_NAME-$(basename "$(dirname "$1")").pc"
+  if [ ! -f "$current" ] || [ ! -f "$mine" ] || [ "$(cat "$current")" != "$(cat "$mine")" ]; then mine=''; fi
+  # a manifest of the first installers may list what another program wrote in the prefix meanwhile: replacing such an
+  # install removes what is the project's beyond doubt, the rest is overwritten or stays
+  if [ "${2:-}" = replace ] && [ "$(sed -n 1p "$1")" != "$MANIFEST_HEADER" ]; then own=1; fi
   dirs=$(grep / "$1" | sed 's|/[^/]*$||' | sort -ru)
   while IFS= read -r m; do
     [ -n "$m" ] || continue
@@ -163,7 +171,13 @@ $(cat "$m")
 "
   done <<< "$(other_manifests "$1")"
   while IFS= read -r f; do
-    case $f in ''|/*|*..*) continue ;; esac         # the manifest lists paths relative to the prefix, nothing else
+    case $f in ''|'#'*|/*|*..*) continue ;; esac    # the manifest lists paths relative to the prefix, nothing else
+    if [ -n "$own" ]; then
+      case $f in
+        "lib/$LOWER_NAME/"*|"include/$LOWER_NAME/"*|"share/$LOWER_NAME/"*|"lib/pkgconfig/$LOWER_NAME.pc"|"lib/pkgconfig/$LOWER_NAME-"*.pc) ;;
+        *) continue ;;
+      esac
+    fi
     case $kept in *"
 $f
 "*) continue ;; esac
@@ -173,9 +187,8 @@ $f
   while IFS= read -r d; do                          # the directories left empty, and their parents while empty
     while [ -n "$d" ] && [ "$d" != . ] && rmdir -- "$PREFIX/$d" 2> /dev/null; do d=$(dirname "$d"); done
   done <<< "$dirs"
-  # <name>.pc is a copy of the last install's: of another one that remains
-  if [ -n "$tag" ] && [ -f "$PREFIX/lib/pkgconfig/$LOWER_NAME-$tag.pc" ] && [ -f "$PREFIX/lib/pkgconfig/$LOWER_NAME.pc" ]; then
-    cp "$PREFIX/lib/pkgconfig/$LOWER_NAME-$tag.pc" "$PREFIX/lib/pkgconfig/$LOWER_NAME.pc"
+  if [ -n "$mine" ] && [ -n "$tag" ] && [ -f "$current" ] && [ -f "$PREFIX/lib/pkgconfig/$LOWER_NAME-$tag.pc" ]; then
+    cp "$PREFIX/lib/pkgconfig/$LOWER_NAME-$tag.pc" "$current"
   fi
   return 0
 }
@@ -204,6 +217,7 @@ fi
 
 # ---- the working directory and the log ------------------------------------------------------------------------------
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/install-$LOWER_NAME.XXXXXX")
+WORK=$(cd "$WORK" && pwd -P)   # one spelling of it (macOS: TMPDIR ends in / and is below a symbolic link)
 LOG="$WORK/install.log"
 : > "$LOG"
 cleanup() { if [ "$KEEP" = 1 ]; then say "build directory kept: $WORK"; else rm -rf -- "$WORK"; fi; }
@@ -336,7 +350,7 @@ fi
 # there, so a failed build changes nothing in it, and the manifest lists what this install put there and nothing else
 # (not what the prefix already had, nor what another program writes in it meanwhile)
 mkdir -p "$PREFIX" 2> /dev/null || true
-if [ ! -d "$PREFIX" ] || [ ! -w "$PREFIX" ]; then die "cannot write in the prefix $PREFIX"; fi
+if [ ! -d "$PREFIX" ]; then die "cannot write in the prefix $PREFIX"; fi
 PREFIX=$(cd "$PREFIX" && pwd)   # no .. in it
 ROOT="$WORK/stage$PREFIX"
 mkdir -p "$ROOT"
@@ -385,12 +399,22 @@ case $BUILD in
     fi
     ;;
 esac
-# a build given the staging tree as its prefix may have written it in its own pkg-config or CMake files
+# a build given the staging tree as its prefix may have written it in its own text files (pkg-config and CMake files,
+# scripts) and symbolic links
 from=$(printf '%s' "$ROOT" | sed 's/[][\.*^$|]/\\&/g'); to=$(printf '%s' "$PREFIX" | sed 's/[\\&|]/\\&/g')
-staged | grep -E '\.(pc|cmake|la)$' > "$WORK/texts" || true
+staged > "$WORK/texts"
 while IFS= read -r f; do
-  grep -qF -- "$ROOT" "$ROOT/$f" || continue
-  if ! { sed "s|$from|$to|g" "$ROOT/$f" > "$WORK/text" && cat "$WORK/text" > "$ROOT/$f"; }; then
+  if [ -L "$ROOT/$f" ]; then
+    d=$(readlink "$ROOT/$f")
+    case $d in "$ROOT"/*) ln -sf "$PREFIX${d#"$ROOT"}" "$ROOT/$f" || die "relocating $f failed" ;; esac
+    continue
+  fi
+  LC_ALL=C grep -qF -- "$ROOT" "$ROOT/$f" || continue
+  if [ "$(LC_ALL=C tr -d '\000' < "$ROOT/$f" | wc -c)" -ne "$(wc -c < "$ROOT/$f")" ]; then
+    say "warning: $f holds the path of the build directory, which will not exist"   # a binary: it cannot be edited
+    continue
+  fi
+  if ! { LC_ALL=C sed "s|$from|$to|g" "$ROOT/$f" > "$WORK/text" && cat "$WORK/text" > "$ROOT/$f"; }; then
     die "relocating $f failed"
   fi
 done < "$WORK/texts"
@@ -426,10 +450,16 @@ fi
 # the libraries of a pre rule (some exist on one system only)
 if [ -n "$LIBS" ]; then
   matches libs "$LIBS" optional > "$WORK/matches"
+  cp "$WORK/matches" "$WORK/libraries"
   mkdir -p "$ROOT/$LIBDIR"
   while IFS= read -r f; do
     if [ ! -f "$f" ] || installed "$f"; then continue; fi
-    cp -P "$f" "$ROOT/$LIBDIR/" || die "installing $f failed"
+    d=$(readlink "$f" || true)   # a link to another of these libraries stays one (libx.so -> libx.so.1)
+    if [ -n "$d" ] && grep -qxF -- "$(dirname "$f")/$d" "$WORK/libraries"; then
+      cp -P "$f" "$ROOT/$LIBDIR/" || die "installing $f failed"
+    else
+      cp "$f" "$ROOT/$LIBDIR/" || die "installing $f failed"
+    fi
   done < "$WORK/matches"
 fi
 # the data files, each under its own name
@@ -442,7 +472,7 @@ if [ -n "$SHARE_FILES" ]; then
     if [ -e "$data/${f##*/}" ] || [ "${f##*/}" = manifest ]; then
       die "[installer] share: $f: another file is installed as share/$LOWER_NAME/$FC_TAG/${f##*/}"
     fi
-    cp -R -P "$f" "$data/" || die "installing $f failed"
+    cp -R -L "$f" "$data/" || die "installing $f failed"
   done < "$WORK/matches"
 fi
 
@@ -487,8 +517,10 @@ collect() { # where the build put the libraries and the modules (fpm ignores --i
     fi
   fi
   libs="$first$libs"; libs=${libs# }
-  for word in $LINK; do   # [installer] link, without the libraries already there
-    case " $libs " in *" $word "*) ;; *) libs="${libs:+$libs }$word" ;; esac
+  names=" $libs "
+  for word in $LINK; do   # [installer] link, without the libraries installed here
+    case $word in -l*) case $names in *" $word "*) continue ;; esac ;; esac
+    libs="${libs:+$libs }$word"
   done
 }
 collect
@@ -585,12 +617,17 @@ fi
 # ---- stage 7: the prefix, the manifest, the check -------------------------------------------------------------------
 manifest="$SHARE/$FC_TAG/manifest"
 staged > "$WORK/new"
+while IFS= read -r f; do   # before anything is removed
+  d="$PREFIX/$(dirname "$f")"
+  mkdir -p "$d" 2> /dev/null || true
+  if [ ! -d "$d" ] || [ ! -w "$d" ]; then die "cannot write in $d"; fi
+done < "$WORK/new"
 if [ -f "$manifest" ]; then
   say "replacing the previous $FC_TAG install"
-  remove_install "$manifest"
+  remove_install "$manifest" replace
 fi
 mkdir -p "$(dirname "$manifest")"
-{ cat "$WORK/new"; echo "share/$LOWER_NAME/$FC_TAG/manifest"; } > "$manifest"   # first: what a failed copy leaves is removable
+{ echo "$MANIFEST_HEADER"; cat "$WORK/new"; echo "share/$LOWER_NAME/$FC_TAG/manifest"; } > "$manifest"   # first: what a failed copy leaves is removable
 while IFS= read -r f; do
   d="$PREFIX/$(dirname "$f")"
   if ! { mkdir -p "$d" && rm -f -- "$PREFIX/$f" && cp -P -p "$ROOT/$f" "$PREFIX/$f"; }; then
@@ -603,7 +640,7 @@ if [ -n "$CHECK_RULE" ]; then
   run fobis rule --ex "$CHECK_RULE" || die "the check $CHECK_RULE failed"
 fi
 
-ok "$NAME $TAG installed in $PREFIX ($(grep -c . "$manifest") files; $LIBDIR, $INCDIR)"
+ok "$NAME $TAG installed in $PREFIX ($(grep -vc '^#' "$manifest") files; $LIBDIR, $INCDIR)"
 if [ "$PKGCONFIG" = true ]; then
   echo "  use it: PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig pkg-config --cflags --libs $LOWER_NAME-$FC_TAG" >&2
 fi

@@ -609,7 +609,9 @@ class FoBiSConfig:
         """The command's stdout is data (one document, ``--json``, ``--format json/sarif``; the answer of ``rule --get``
         and ``--get-output-name``): messages and warnings must go to stderr, never in front of it."""
         cliargs = self.cliargs
-        if getattr(cliargs, "which", "") == "rule" and (cliargs.get or cliargs.get_output_name):
+        if getattr(cliargs, "which", "") == "rule" and (
+            getattr(cliargs, "get", None) or getattr(cliargs, "get_output_name", False)
+        ):
             return True
         formats = (getattr(cliargs, "merge_format", ""), getattr(cliargs, "testgen_format", ""))
         return (

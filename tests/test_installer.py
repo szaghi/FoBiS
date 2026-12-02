@@ -419,7 +419,7 @@ def test_reinstalling_replaces_the_install(tmp_path, build):
     assert out.returncode == 0 and "replacing the previous" in out.stderr, out.stderr
     assert _files(prefix) == files
     assert "-ldemo" in _flags(prefix) and any(f.startswith("-I") for f in _flags(prefix))
-    assert sorted(manifest.read_text().split()) == files
+    assert sorted(manifest.read_text().splitlines()[1:]) == files  # after its header
     assert _run(script, env, "--uninstall", "--prefix", str(prefix)).returncode == 0
     assert list(prefix.rglob("*")) == []
 
@@ -773,3 +773,125 @@ def test_the_platform_varset_reaches_the_fobis_build(tmp_path):
     assert "build --mode static-gnu --varset gcc,linux --fc gfortran" in (tmp_path / "stub.log").read_text()
     refused = _run(_render(tmp_path, link_linux="?", link_macos="?"), env, "--source", tree, "--prefix", prefix)
     assert refused.returncode == 1 and "does not say what to link on this system" in refused.stderr
+
+
+# -- found by the review of the staged install ------------------------------------------------------------------------------
+
+
+def test_what_a_build_writes_of_the_staging_tree_is_relocated(tmp_path):
+    """A makefile's absolute symbolic link, its script and its .pc name the prefix, not the staging tree, also when TMPDIR
+    ends in / (macOS): the link dangled and the script kept a directory that no longer exists."""
+    _need("gfortran", "make")
+    src = tmp_path / "src-abs"
+    shutil.copytree(FIXTURE, src)
+    makefile = src / "makefile"
+    makefile.write_text(
+        makefile.read_text().split("\ninstall:")[0]
+        + "\ninstall: all\n\tmkdir -p $(PREFIX)/lib/pkgconfig $(PREFIX)/include $(PREFIX)/bin\n"
+        "\tcp libdemo.a $(PREFIX)/lib/libdemo-1.a\n\tln -sf $(PREFIX)/lib/libdemo-1.a $(PREFIX)/lib/libdemo.a\n"
+        "\tcp demo.mod $(PREFIX)/include/\n\techo 'echo $(PREFIX)/include' > $(PREFIX)/bin/demo-config\n"
+        "\techo 'prefix=$(abspath $(PREFIX))' > $(PREFIX)/lib/pkgconfig/demo.pc\n"
+    )
+    prefix = tmp_path / "prefix"
+    env = {**_real_env(tmp_path), "TMPDIR": f"{tmp_path}/"}
+    out = _run(
+        _render(tmp_path),
+        env,
+        *("--source", str(src), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran"),
+    )
+    assert out.returncode == 0, out.stderr
+    assert os.readlink(prefix / "lib" / "libdemo.a") == str(prefix / "lib" / "libdemo-1.a")
+    assert (prefix / "bin" / "demo-config").read_text() == f"echo {prefix}/include\n"
+    assert (prefix / "lib/pkgconfig/demo.pc").read_text() == f"prefix={prefix}\n"
+    assert _run(_render(tmp_path), env, "--uninstall", "--prefix", str(prefix)).returncode == 0
+    assert list(prefix.rglob("*")) == []
+
+
+def test_replacing_an_install_of_the_first_installers(tmp_path):
+    """Their manifest may list what another program wrote in the prefix meanwhile: installing again must not delete it."""
+    _need("gfortran", "make")
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    args = ("--source", str(FIXTURE), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran")
+    assert _run(script, env, *args).returncode == 0
+    (manifest,) = (prefix / "share" / "demo").glob("*/manifest")
+    (prefix / "share" / "other").mkdir()
+    (prefix / "share" / "other" / "db").write_text("a month of data")
+    (prefix / "lib" / "demo").mkdir()
+    (prefix / "lib" / "demo" / "old.a").write_text("of the previous version")
+    manifest.write_text("\n".join([*manifest.read_text().splitlines()[1:], "share/other/db", "lib/demo/old.a", ""]))
+    assert _run(script, env, *args).returncode == 0
+    assert (prefix / "share" / "other" / "db").is_file() and not (prefix / "lib" / "demo" / "old.a").exists()
+    assert _run(script, env, "--uninstall", "--prefix", str(prefix)).returncode == 0
+    assert _files(prefix) == ["share/other/db"]
+
+
+def test_removing_another_compiler_keeps_the_current_pc(tmp_path):
+    """<name>.pc is the last install's: removing another compiler's install does not change it."""
+    _need("gfortran", "make")
+    script = _render(tmp_path)
+    prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    compilers = {v: _wrapper(tmp_path, v) for v in ("13.0.0", "11.0.0", "12.0.0")}
+    for fc in compilers.values():
+        out = _run(script, env, "--source", str(FIXTURE), "--build", "make", "--prefix", str(prefix), "--fc", fc)
+        assert out.returncode == 0, out.stderr
+    current = prefix / "lib/pkgconfig/demo.pc"
+    assert "other 12.0.0" in current.read_text()
+    _run(script, env, "--uninstall", "--prefix", str(prefix), "--fc", compilers["11.0.0"])
+    assert "other 12.0.0" in current.read_text()
+    _run(script, env, "--uninstall", "--prefix", str(prefix), "--fc", compilers["12.0.0"])
+    assert "other 13.0.0" in current.read_text()
+
+
+def test_links_among_the_libraries_and_repeated_link_words(tmp_path):
+    """A library that is a link to a file outside them is copied (the link dangled); a link to another of them stays a link;
+    a repeated word of link that is no library stays (-Xlinker)."""
+    _need("gfortran", "make")
+    src = tmp_path / "src-links"
+    shutil.copytree(FIXTURE, src)
+    (src / "lib").mkdir()
+    (src / "built").mkdir()
+    (src / "built" / "libx.a").write_text("x")
+    (src / "lib" / "libx.a").symlink_to("../built/libx.a")
+    (src / "lib" / "liby.so.1").write_text("y")
+    (src / "lib" / "liby.so").symlink_to("liby.so.1")
+    (src / "data").mkdir()
+    (src / "data" / "theme").symlink_to("../built/libx.a")
+    prefix = tmp_path / "prefix"
+    script = _render(tmp_path, libs="lib/lib*", link_linux="-ly -Xlinker -rpath -Xlinker /opt/x", share="data")
+    out = _run(
+        script,
+        _real_env(tmp_path),
+        *("--source", str(src), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran"),
+    )
+    assert out.returncode == 0, out.stderr
+    (libdir,) = (prefix / "lib" / "demo").iterdir()
+    assert not (libdir / "libx.a").is_symlink() and (libdir / "libx.a").read_text() == "x"
+    assert os.readlink(libdir / "liby.so") == "liby.so.1"
+    (theme,) = prefix.rglob("theme")
+    assert not theme.is_symlink() and theme.read_text() == "x"
+    assert "-Xlinker -rpath -Xlinker /opt/x" in (prefix / "lib/pkgconfig/demo.pc").read_text()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root writes everywhere")
+def test_a_prefix_that_cannot_be_written(tmp_path):
+    """Only the directories the install writes must be writable; one that is not stops before the previous install is
+    removed."""
+    _need("gfortran", "make")
+    prefix = tmp_path / "prefix"
+    for name in ("lib", "include", "share"):
+        (prefix / name).mkdir(parents=True)
+    script = _render(tmp_path)
+    args = ("--source", str(FIXTURE), "--build", "make", "--prefix", str(prefix), "--fc", "gfortran")
+    prefix.chmod(0o555)
+    try:
+        assert _run(script, _real_env(tmp_path), *args).returncode == 0
+        files = _files(prefix)
+        (prefix / "include").chmod(0o555)
+        out = _run(script, _real_env(tmp_path), *args)
+        assert out.returncode == 1 and "cannot write in" in out.stderr and _files(prefix) == files
+    finally:
+        prefix.chmod(0o755)
+        (prefix / "include").chmod(0o755)
