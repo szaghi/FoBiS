@@ -131,8 +131,8 @@ fobis build -f fobos.intel      # a fobos with another name or path
   the first module. A mode without `cflags` gets `-c`.
 - **Comments go on lines of their own**, starting with `;` or `#`. A comment after a value is part of the value:
   `compiler = gnu ; laptop` names a compiler `gnu ; laptop`. FoBiS warns when a value holds ` ;` or ` #`, except in
-  the shell commands run by bash: `[rule-*]` sections and the `setup` and `check` keys. The same holds for the
-  [user configuration](/reference/configuration).
+  the shell commands run by bash: `[rule-*]` sections and the `setup` and `check` keys. From FoBiS 4.0 ` ;` and ` #`
+  start a comment in every other value. The same holds for the [user configuration](/reference/configuration).
 - **Values span lines** when the next lines are indented (a long `modes` list, several `src` directories).
 - **Key names are case-sensitive.** `--fci` makes them case-insensitive (values stay as written).
 - **Which section is used:** `--mode NAME` needs a `[modes]` section listing NAME. Without `[modes]` only

@@ -115,7 +115,7 @@ def test_inline_comments_are_warned_once_per_version(tmp_path, capsys):
     assert cfg.llm_provider == "managed ; the default"  # what the comment does to the value
     err = capsys.readouterr().err
     assert err.count("warning: user config") == 2
-    assert '[llm] provider: "; the default" is part of the value' in err
+    assert '[llm] provider: "; the default" is part of the value' in err and "a comment from FoBiS 4.0" in err
     assert '[scheduler] partition: "# the A30 nodes" is part of the value' in err and "setup" not in err
     UserConfig(path=str(path))
     assert capsys.readouterr().err == ""  # already warned about this version

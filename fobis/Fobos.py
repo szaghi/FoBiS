@@ -854,8 +854,8 @@ class Fobos:
             for section, key, text in inline_comments(self.fobos):
                 shown = text if len(text) <= 40 else text[:37] + "..."
                 self.print_w(
-                    f'warning: fobos [{section}] {key}: "{shown}" is part of the value (a fobos keeps inline '
-                    "comments): put the comment on a line of its own"
+                    f'warning: fobos [{section}] {key}: "{shown}" is part of the value, and a comment from FoBiS 4.0: '
+                    "put the comment on a line of its own"
                 )
             self._set_cliargs(cliargs=cliargs)
         return

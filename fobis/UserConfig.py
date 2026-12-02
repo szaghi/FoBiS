@@ -177,8 +177,8 @@ class UserConfig:
         for section, key, text in inline_comments(self._cp):
             shown = text if len(text) <= 40 else text[:37] + "..."
             print(
-                f'warning: user config {self.path} [{section}] {key}: "{shown}" is part of the value (the user '
-                "config keeps inline comments): put the comment on a line of its own",
+                f'warning: user config {self.path} [{section}] {key}: "{shown}" is part of the value, and a comment '
+                "from FoBiS 4.0: put the comment on a line of its own",
                 file=sys.stderr,
             )
 

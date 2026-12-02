@@ -47,6 +47,7 @@ def test_build_warns(tmp_path):
     (tmp_path / "a.f90").write_text("program a\nend program\n")
     result = subprocess.run([sys.executable, "-m", "fobis", "build"], cwd=tmp_path, capture_output=True, text=True)
     assert 'warning: fobos [default] target: "; the program" is part of the value' in result.stdout + result.stderr
+    assert "a comment from FoBiS 4.0" in result.stdout + result.stderr  # issue #208: the 3.x warning
 
 
 def test_docs_show_no_inline_comment():
