@@ -153,7 +153,7 @@ fobis lint                      # only findings not in the baseline
 - **`--update-baseline` records what the current selection reports, and overwrites the file.** Run it with the
   selection the CI uses (the `[lint]` section), and again after fixing findings, to shrink the file.
 - **The file:** `--baseline FILE`, else `baseline` in `[lint]`, else `.fobis-lint-baseline.json`, read only when it
-  exists (paths relative to the current directory).
+  exists (`--baseline` relative to the current directory, the `[lint]` one to the fobos).
 - **`fobis review` uses no baseline:** it reports the changed lines only, so an old code stays quiet without one.
 
 Tutorial: [suppressions, baselines and fixes](/tutorial/quality/02-fixes).
