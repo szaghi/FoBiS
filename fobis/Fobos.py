@@ -1227,7 +1227,7 @@ class Fobos:
         here = os.path.dirname(self.filename or "")
         if self._as_written or not self.fobos or not fobos_paths.RELATIVE_TO_FOBOS:
             return ""
-        return "" if fobos_paths.rebase(".", here) == "." else os.path.relpath(here)
+        return "" if fobos_paths.rebase(".", here) == "." else fobos_paths.relative(here)
 
     def path_value(self, section: str, key: str, value: str) -> str:
         """
@@ -1257,7 +1257,7 @@ class Fobos:
         base = os.path.dirname(self.filename or "")
         if not base or os.path.isabs(path):
             return path
-        return os.path.relpath(os.path.join(base, path))
+        return fobos_paths.relative(os.path.join(base, path))
 
     @staticmethod
     def _check_cliargs_cflags(cliargs, cliargs_dict):

@@ -72,6 +72,15 @@ def path_keys(section: str, included: bool = False) -> frozenset[str]:
     return MODE_PATH_KEYS | NAMED_FILE_KEYS | ({"dependon"} if included else frozenset())
 
 
+def relative(path: str, start: str = ".") -> str:
+    """*path* relative to *start*, or absolute when it cannot be: on Windows another drive has no relative path
+    (``os.path.relpath`` raises ValueError: the fobos on C:, fobis run on D:)."""
+    try:
+        return os.path.relpath(path, start)
+    except ValueError:
+        return os.path.abspath(path)
+
+
 def _same(one: str, other: str) -> bool:
     return os.path.realpath(one or ".") == os.path.realpath(other or ".")
 
@@ -84,7 +93,7 @@ def rebase(path: str, written_in: str, used_in: str = "") -> str:
     """
     if not path or os.path.isabs(path) or path.startswith(("$", "~")) or _same(written_in, used_in):
         return path
-    rebased = os.path.relpath(os.path.join(written_in or ".", path), used_in or ".")
+    rebased = relative(os.path.join(written_in or ".", path), used_in or ".")
     return rebased + "/" if path.endswith(("/", os.sep)) and not rebased.endswith("/") else rebased
 
 

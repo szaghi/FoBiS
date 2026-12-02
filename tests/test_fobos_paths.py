@@ -390,3 +390,14 @@ def test_a_case_runs_in_the_fobos_directory(tmp_path):
     )
     assert run.returncode == 0 and "k = 7" in run.stdout, run.stdout + run.stderr
     assert (sub / ".fobis" / "runs").is_dir() and not (tmp_path / ".fobis").exists()
+
+
+def test_a_fobos_on_another_windows_drive(monkeypatch):
+    """No relative path between two drives: the path is absolute (os.path.relpath raised ValueError, and every Fobos
+    of a fobos on C: read from D: failed: the Windows CI of 4.0.0)."""
+    import ntpath
+
+    monkeypatch.setattr(fobos_paths.os, "path", ntpath)
+    monkeypatch.setattr(ntpath, "abspath", lambda path: ntpath.normpath(path))
+    assert fobos_paths.relative(r"C:\Temp\proj\src", r"D:\a\FoBiS") == r"C:\Temp\proj\src"
+    assert fobos_paths.rebase("src", r"C:\Temp\proj", r"D:\a\FoBiS") == r"C:\Temp\proj\src"
