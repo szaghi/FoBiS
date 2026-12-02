@@ -83,9 +83,49 @@ def test_command_line_lists_are_added_to_the_mode(tmp_path, monkeypatch):
     assert cliargs.libs == ["a.a", "b.a"]
 
 
-def test_src_still_replaces(tmp_path, monkeypatch):
+def test_the_mode_src_wins_and_says_so(tmp_path, monkeypatch, capsys):
     cliargs = _config(tmp_path, monkeypatch, MODE, "--src", "./other/")
     assert cliargs.src == ["src"]  # the mode's: a source directory changes which files are scanned
+    assert "Warning: --src ./other/ is ignored: the mode default sets src = ./src/" in capsys.readouterr().out
+
+
+def test_every_ignored_option_is_reported(tmp_path, monkeypatch, capsys):
+    """Issue #218: an option the mode's key replaces was dropped without a word. Not reported: an option that applies (the
+    lists, the flags joined to the mode's, -j, --target, --build-dir, --varset, the mode's own value) or is not given."""
+    mode = MODE + (
+        "cflags = -c\nobj_dir = o\nmod_dir = ./m/\nmpi = False\nopenmp = True\nbuild_profile = debug\njobs = 2\n"
+        "target = t.f90\nbuild_dir = b\nvarset = one\n[varset:one]\n$X = 1\n[varset:two]\n$X = 2\n"
+    )
+    given = ["--obj-dir", "x", "--build-profile", "release", "--mpi", "--mod-dir", "m"]
+    applied = [
+        "--cflags",
+        "-O2",
+        "--libs",
+        "b.a",
+        "-j",
+        "1",
+        "--target",
+        "u.f90",
+        "--build-dir",
+        "c",
+        "--varset",
+        "two",
+    ]
+    _config(tmp_path, monkeypatch, mode, *given, *applied, "--exclude", "old.f90", "--openmp")
+    warnings = [line for line in capsys.readouterr().out.splitlines() if "is ignored" in line]
+    assert warnings == [
+        "Warning: --build-profile release is ignored: the mode default sets build_profile = debug",
+        "Warning: --mpi is ignored: the mode default sets mpi = False",
+        "Warning: --obj-dir x is ignored: the mode default sets obj_dir = o",
+    ]
+    _config(tmp_path, monkeypatch, mode)
+    assert "is ignored" not in capsys.readouterr().out
+
+
+def test_an_ignored_option_is_not_part_of_the_json(tmp_path, monkeypatch, capsys):
+    _config(tmp_path, monkeypatch, MODE, "--src", "./other/", "--json")
+    out = capsys.readouterr()
+    assert "is ignored" not in out.out and "--src ./other/ is ignored" in out.err
 
 
 def test_a_value_given_twice_is_kept_once(tmp_path, monkeypatch):

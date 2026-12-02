@@ -15,8 +15,9 @@ How it works:
 1. **Settings.** The command line's options, then one mode of the fobos: `--mode`, else the first one listed in
    `[modes]`, else the `[default]` section. The mode's templates are applied, then its `$variables` substituted. A
    key the mode sets replaces the command line's value, except `cflags`, `lflags` and `preproc` given on the command
-   line, which are appended, and an explicit `--target` or `--build-dir`, which wins. A key FoBiS does not know is
-   ignored without a word.
+   line, which are appended, the list options that [add to the mode's](#choose-the-sources), and an explicit `--target`,
+   `--build-dir` or `-j`, which wins. An option the mode's key replaces is reported (`Warning: --obj-dir x is ignored:
+   the mode ... sets obj_dir = ...`). A key FoBiS does not know is ignored without a word.
 2. **Sources.** The source directories are walked and every Fortran file is read for what matters to a build:
    `module` and `submodule` definitions, `use` statements, `include` lines, `program` statements. Intrinsic modules
    (`iso_fortran_env`, `iso_c_binding`, `ieee_*`, `omp_lib`, `openacc`, `mpi`, the compiler's own) are skipped. The
@@ -164,7 +165,6 @@ build_dir     = ./build/release/
 ```bash
 fobis build --list-profiles                        # every compiler's flags for each profile
 fobis build --mode debug
-fobis build --mode debug --build-profile release   # the command line's profile wins over the mode's
 ```
 
 <<< @/examples/output/2-growing/02/profiles.txt{console}
@@ -205,7 +205,7 @@ fobis build --exclude old_solver.f90 --disable-recursive-search
   entry, or one starting with `..`, skips that directory only. (Older releases matched any part of the path: `old`
   also skipped `./src/older`.)
 - **On the command line, `--exclude-dirs`, `--exclude`, `--include`, `--lib-dir`, `--libs`, `--vlibs`, `--ext-libs`,
-  `--ext-vlibs` add to the mode's lists;** `--src` and `--dependon` replace the mode's.
+  `--ext-vlibs` add to the mode's lists;** for any other, `--src` and `--dependon` included, the mode's key wins.
 - **`extensions`** sets which files are read (default: every Fortran extension, the include extensions and `.c`); a
   mode setting it must list everything it wants, `.c` included.
 - **Fetched dependencies** used as sources join `src` by themselves: see [Dependencies](./dependencies).

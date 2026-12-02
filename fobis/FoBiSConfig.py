@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+from copy import deepcopy
 from typing import Any
 
 from typer.testing import CliRunner as _CliRunner
@@ -81,9 +82,44 @@ class FoBiSConfig:
         # the command line's choice from the start: messages printed while the fobos is read (an unknown varset)
         # must not carry colour codes when colours are off
         self.colors = Colors(enabled=getattr(self.cliargs, "colors", False))
+        command_line = {name: deepcopy(getattr(self.cliargs, name, None)) for name in _shared.get("given", ())}
         self.fobos = Fobos(cliargs=self.cliargs, print_n=self.print_b, print_w=self.print_r)
         self.colors = Colors(enabled=getattr(self.cliargs, "colors", False))  # reset colors accordingly fobos options
+        self._report_ignored(command_line)
         self._postinit()
+
+    def _report_ignored(self, command_line: dict[str, Any]) -> None:
+        """
+        Warn about the options given on the command line that a key of the mode replaces (issue #218): most of the mode's
+        keys win over the command line, and nothing showed it.
+
+        Parameters
+        ----------
+        command_line : dict
+          the options given, by name, with their values before the fobos was read
+        """
+        if self.cliargs.which not in ("build", "clean", "doctests", "check") or self.fobos.mode is None:
+            return
+        for name, value in sorted(command_line.items()):
+            # a varset given is applied, though the mode's key is what remains in the settings
+            if name == "varset" or value is None or not self.fobos.fobos.has_option(self.fobos.mode, name):
+                continue
+            kept = getattr(self.cliargs, name, None)
+            if isinstance(value, list):
+                final = {os.path.normpath(str(entry)) for entry in kept or []}
+                applied = all(os.path.normpath(str(entry)) in final for entry in value)
+            elif isinstance(value, str):  # flags are joined to the mode's
+                applied = value.strip() in str(kept or "") or os.path.normpath(value) == os.path.normpath(str(kept))
+            else:
+                applied = value == kept
+            if not applied:
+                option = "--" + name.replace("_", "-")
+                if isinstance(value, bool):
+                    option = option if value else option.replace("--", "--no-", 1)
+                else:
+                    option += " " + (" ".join(value) if isinstance(value, list) else str(value))
+                mode_value = " ".join(self.fobos.fobos.get(self.fobos.mode, name).split())
+                self.print_r(f"Warning: {option} is ignored: the mode {self.fobos.mode} sets {name} = {mode_value}")
 
     def _update_extensions(self) -> None:
         """Update files extensions"""

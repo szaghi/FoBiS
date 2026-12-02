@@ -24,6 +24,7 @@ import re
 from typing import Annotated
 
 import typer
+import typer.core
 
 # ---------------------------------------------------------------------------
 # Argument normaliser — preserves backward compat with argparse-style options
@@ -112,7 +113,28 @@ def _optional_values(args):
 # ---------------------------------------------------------------------------
 # Typer application
 # ---------------------------------------------------------------------------
-app = typer.Typer(
+class _Command(typer.core.TyperCommand):
+    """A command that tells which of its options were given on the command line, in the shared context object
+    (``given``, the parameters' names): a default and the same value given explicitly are equal in the namespace."""
+
+    def invoke(self, ctx):
+        result = super().invoke(ctx)
+        if isinstance(ctx.obj, dict):
+            ctx.obj["given"] = {
+                name for name in ctx.params if getattr(ctx.get_parameter_source(name), "name", "") == "COMMANDLINE"
+            }
+        return result
+
+
+class _App(typer.Typer):
+    """The root application: its commands are `_Command`s."""
+
+    def command(self, name=None, **kwargs):
+        kwargs.setdefault("cls", _Command)
+        return super().command(name, **kwargs)
+
+
+app = _App(
     name="fobis",
     help="a Fortran Building System",
     no_args_is_help=True,
