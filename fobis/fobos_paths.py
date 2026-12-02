@@ -19,9 +19,8 @@ import re
 RELATIVE_TO_FOBOS = True
 
 # the keys of a mode (a template, a [target.NAME] or [example.NAME] section) holding paths, one or several words
-MODE_PATH_KEYS = frozenset(
-    {"src", "build_dir", "include", "exclude_dirs", "lib_dir", "libs", "vlibs", "preprocessor_dir", "prefix"}
-)
+# (obj_dir, mod_dir, output and preprocessor_dir are relative to build_dir)
+MODE_PATH_KEYS = frozenset({"src", "build_dir", "include", "exclude_dirs", "lib_dir", "libs", "vlibs", "prefix"})
 # a file named alone is matched by its name wherever it lies: rebased only when it holds a directory part
 NAMED_FILE_KEYS = frozenset({"target", "source"})
 # the keys of the other sections holding a path
@@ -30,6 +29,7 @@ SECTION_PATH_KEYS = {
     "test": frozenset({"test_dir"}),
     "verification": frozenset({"runs_dir", "references_dir", "bench_dir"}),
     "lint": frozenset({"baseline"}),
+    "coverage": frozenset({"output_dir"}),
 }
 # sections whose keys are no mode keys
 NOT_MODES = frozenset(
@@ -50,9 +50,15 @@ NOT_MODES = frozenset(
         "scheduler",
         "include",
         "common-variables",
+        "coverage",
     }
 )
 _NOT_MODE_PREFIXES = ("rule-", "varset:", "feature:", "feature-group:", "case:", "assess:", "bench:")
+
+
+def base_key(key: str) -> str:
+    """The key without its qualifier (``include.gnu`` is ``include``)."""
+    return key.split(".", 1)[0]
 
 
 def path_keys(section: str, included: bool = False) -> frozenset[str]:
@@ -84,6 +90,10 @@ def rebase(path: str, written_in: str, used_in: str = "") -> str:
 
 def _rebase_word(key: str, word: str, written_in: str, used_in: str) -> str:
     if key in NAMED_FILE_KEYS and "/" not in word and os.sep not in word:
+        return word
+    if key == "exclude_dirs" and not word.startswith(".."):
+        return word  # its components match wherever they appear in a path (utils.dir_excluded): a pattern, not a path
+    if os.path.isabs(word):
         return word
     if key == "dependon":  # FOBOS[:MODE][((LINK))]
         link = re.search(r"\(\(.*\)\)$", word)

@@ -79,6 +79,7 @@ class FoBiSConfig:
         if "cliargs" not in _shared:
             sys.exit(_result.exit_code)
         self.cliargs = _shared["cliargs"]
+        self._enter_project()
         # the command line's choice from the start: messages printed while the fobos is read (an unknown varset)
         # must not carry colour codes when colours are off
         self.colors = Colors(enabled=getattr(self.cliargs, "colors", False))
@@ -87,6 +88,24 @@ class FoBiSConfig:
         self.colors = Colors(enabled=getattr(self.cliargs, "colors", False))  # reset colors accordingly fobos options
         self._report_ignored(command_line)
         self._postinit()
+
+    # commands that run a project's programs: they work in the fobos's directory, where the cases' targets and inputs and
+    # the [verification] directories are (FoBiS 4.0, issue #207)
+    RUN_IN_PROJECT = frozenset(
+        {"case", "provenance", "verify", "matrix", "assess", "diff_run", "bench", "gate", "profile", "modernize"}
+    )
+
+    def _enter_project(self) -> None:
+        """``fobis verify -f sub/fobos`` (any of `RUN_IN_PROJECT`) works in ``sub/``, as ``fobis verify`` there."""
+        from . import fobos_paths
+
+        fobos = getattr(self.cliargs, "fobos", None)
+        if self.cliargs.which not in self.RUN_IN_PROJECT or not fobos or not fobos_paths.RELATIVE_TO_FOBOS:
+            return
+        directory = os.path.dirname(fobos)
+        if directory and os.path.isdir(directory):
+            os.chdir(directory)
+            self.cliargs.fobos = os.path.basename(fobos)
 
     def _report_ignored(self, command_line: dict[str, Any]) -> None:
         """

@@ -69,9 +69,16 @@ def load_config(fobos: Any = None, user_config: str | None = None) -> SchedulerC
     from ..UserConfig import default_config_path
 
     items: dict[str, str] = {}
+    from ..Fobos import read_config
+
     user = configparser.ConfigParser(interpolation=None)  # literal values, as in a fobos: Slurm options use %
     with contextlib.suppress(configparser.Error):
-        user.read(user_config or default_config_path())
+        user = read_config(
+            user_config or default_config_path(),
+            case_insensitive=True,
+            parser_class=configparser.ConfigParser,
+            interpolation=None,
+        )
     if user.has_section("scheduler"):
         items.update(user.items("scheduler"))
     parser = getattr(fobos, "fobos", None)

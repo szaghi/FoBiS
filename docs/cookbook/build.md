@@ -285,16 +285,20 @@ fobis build -f sub/fobos      # run from the directory above sub/: builds sub/'s
 ```
 
 FoBiS never looks for a fobos in another directory: `-f` names one. Every relative path a fobos writes is relative to
-the file it is written in, whatever directory `fobis` runs in: a mode's `src`, `build_dir`, `include`, `exclude_dirs`,
-`lib_dir`, `libs`, `vlibs`, `preprocessor_dir`, `prefix`, `dependon`, a `target` (or `[target.NAME] source`) with a
-directory; `[dependencies] deps_dir` and `path=` entries, `[test] test_dir`, `[verification] runs_dir`,
-`references_dir` and `bench_dir`, `[lint] baseline`, `[include]` paths. What the fobos leaves unwritten is next to it
+the file it is written in, whatever directory `fobis` runs in: a mode's `src`, `build_dir`, `include`, `lib_dir`,
+`libs`, `vlibs`, `prefix`, `dependon` (and their qualified forms, `include.gnu`), a `target` (or `[target.NAME]
+source`) with a directory; `[dependencies] deps_dir` and `path=` entries, `[test] test_dir`, `[verification]`
+`runs_dir`, `references_dir` and `bench_dir`, `[lint] baseline`, `[coverage] output_dir`, `[include]` paths. What the fobos leaves unwritten is next to it
 too: the sources (`src/`, `source/`, `app/`, else its directory), the build directory, `.fobis_deps`, `test/`.
 
 - **Paths given on the command line** (`--src`, `--build-dir`, `-f` itself) are relative to the current directory.
 - **A file the fobos includes** from another directory: its paths are relative to its own directory.
-- **`exclude` and a `target` without a directory** name files wherever they lie: not paths. `obj_dir`, `mod_dir` and
-  `output` are relative to `build_dir`.
+- **`exclude` and a `target` without a directory** name files wherever they lie: not paths. **`exclude_dirs`** entries
+  match their components anywhere in a path (an entry starting with `..` is a directory). `obj_dir`, `mod_dir`,
+  `output` and `preprocessor_dir` are relative to `build_dir`.
+- **The commands that run the project's programs** (`case`, `verify`, `provenance`, `matrix`, `assess`, `diff-run`,
+  `bench`, `gate`, `profile`, `modernize`) work in the fobos's directory: a case's `target` and `inputs` are the
+  fobos's.
 - **`fobis rule --get`** answers a path key as the current directory sees it (`sub/build/` from above `sub/`).
 - **Before FoBiS 4.0** these paths were relative to the current directory (only `dependon`, `path=` and `[include]`
   were relative to the fobos); FoBiS 3.20 warns about each value whose meaning changes. A fobos run with `-f` from

@@ -55,11 +55,11 @@ EXPECTED = {
     "src": (["src", "lib"], ["sub/src", "sub/lib"]),  # normalised
     "build_dir": ("build", "sub/build"),  # normalised by FoBiSConfig
     "include": (["inc"], ["sub/inc"]),
-    "exclude_dirs": (["src/old"], ["sub/src/old"]),
+    "exclude_dirs": (["src/old"], ["src/old"]),  # a pattern: its components match anywhere
     "lib_dir": (["libs"], ["sub/libs"]),
     "libs": (["libs/liba.a"], ["sub/libs/liba.a"]),
     "vlibs": (["libs/libv.a"], ["sub/libs/libv.a"]),
-    "preprocessor_dir": ("pp", "sub/pp"),
+    "preprocessor_dir": ("pp", "pp"),  # relative to build_dir
     "target": ("src/p.f90", "sub/src/p.f90"),
     "exclude": (["p_old.f90"], ["p_old.f90"]),  # a file name, matched wherever it lies
 }
@@ -288,3 +288,105 @@ def test_rule_get_answers_from_the_current_directory(tmp_path):
     assert get("-f", "sub/fobos", "--get", "build_dir") == "sub/build/"
     assert get("-f", "sub/fobos", "--get-output-name") == os.path.normpath("sub/build/p")
     assert get("--get", "build_dir", where="sub") == "./build/"
+
+
+# -- found by the review of the 4.0 rule --------------------------------------------------------------------------------
+
+
+def test_exclude_dirs_are_patterns(tmp_path, monkeypatch, capsys):
+    """A relative exclude_dirs entry matches its components anywhere (utils.dir_excluded): never rebased, but for
+    an entry starting with .., a directory."""
+    _project(tmp_path, "[default]\ncompiler = gnu\nexclude_dirs = docs src/old ../vendor\n")
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.exclude_dirs == (
+        ["docs", "src/old", "vendor"] if NEW_RULE else ["docs", "src/old", "../vendor"]
+    )
+
+
+def test_preprocessor_dir_is_relative_to_the_build_directory(tmp_path, monkeypatch, capsys):
+    _project(tmp_path, "[default]\ncompiler = gnu\nbuild_dir = build\npreprocessor_dir = pp\n")
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.preprocessor_dir == "pp"
+
+
+def test_qualified_path_keys(tmp_path, monkeypatch, capsys):
+    if not NEW_RULE:
+        pytest.skip("the 4.0 rule")
+    _project(tmp_path, "[default]\ncompiler = gnu\ninclude.gnu = ./inc/\nlibs.linux = lib/x.a\n")
+    monkeypatch.setattr("fobis.Fobos.current_system", lambda: "linux")
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.include == ["sub/inc"] and config.cliargs.libs == ["sub/lib/x.a"]
+
+
+def test_an_included_qualified_key(tmp_path):
+    (tmp_path / "common").mkdir()
+    (tmp_path / "common" / "paths.ini").write_text("[debug]\ninclude.gnu = ./inc/\n")
+    (tmp_path / "fobos").write_text("[include]\npaths = common/paths.ini\n\n[modes]\nmodes = debug\n\n[debug]\n")
+    os.chdir(tmp_path)
+    args = argparse.Namespace(fobos=None, fobos_case_insensitive=False, mode=None, lmodes=False, which="scaffold")
+    fobos = Fobos(cliargs=args, print_w=lambda message: None)
+    assert fobos.fobos.get("debug", "include.gnu") == ("common/inc/" if NEW_RULE else "./inc/")
+
+
+def test_unwritten_build_directory_without_a_mode_and_get_output_name(tmp_path, monkeypatch, capsys):
+    import subprocess
+    import sys
+
+    if not NEW_RULE:
+        pytest.skip("the 4.0 rule")
+    _project(tmp_path, "[default]\ncompiler = gnu\noutput = main\n")
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.build_dir == "sub"
+    get = subprocess.run(
+        [sys.executable, "-m", "fobis", "rule", "-f", "sub/fobos", "--get-output-name"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert get.stdout.strip() == os.path.normpath("sub/main")
+    (tmp_path / "sub" / "fobos").write_text("[project]\nname = x\n")  # no mode at all
+    config, _ = _settings(tmp_path, monkeypatch, capsys, ".", "-f", "sub/fobos")
+    assert config.cliargs.build_dir == "sub"
+
+
+def test_an_absolute_windows_dependon_is_kept(monkeypatch):
+    import ntpath
+
+    monkeypatch.setattr(fobos_paths.os, "path", ntpath)
+    assert fobos_paths.rebase_value("dependon", r"C:\deps\lib\fobos:gnu", r"D:\proj\cfg", r"D:\proj") == (
+        r"C:\deps\lib\fobos:gnu"
+    )
+
+
+def test_coverage_output_dir(tmp_path, monkeypatch):
+    _project(tmp_path, "[default]\ncompiler = gnu\n[coverage]\noutput_dir = cov\n")
+    monkeypatch.chdir(tmp_path)
+    assert _fobos(tmp_path).get_coverage_config()["output_dir"] == _rule(("cov", "sub/cov"))
+
+
+def test_a_case_runs_in_the_fobos_directory(tmp_path):
+    """fobis case run -f sub/fobos runs the case of sub/: its target and inputs are the fobos's (real gfortran)."""
+    import shutil
+    import subprocess
+    import sys
+
+    if not NEW_RULE or not shutil.which("gfortran"):
+        pytest.skip("the 4.0 rule, gfortran")
+    sub = tmp_path / "sub"
+    (sub / "src").mkdir(parents=True)
+    (sub / "src" / "main.f90").write_text(
+        "program main\ninteger :: k\nopen(10, file='input.txt')\nread(10,*) k\nprint '(a,i0)', 'k = ', k\nend program\n"
+    )
+    (sub / "input.txt").write_text("7\n")
+    (sub / "fobos").write_text(
+        "[default]\ncompiler = gnu\nsrc = ./src/\n\n[case:one]\ntarget = src/main.f90\ninputs = input.txt\n"
+        "quantities = stdout\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "fobis", "case", "run", "one", "-f", "sub/fobos"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0 and "k = 7" in run.stdout, run.stdout + run.stderr
+    assert (sub / ".fobis" / "runs").is_dir() and not (tmp_path / ".fobis").exists()

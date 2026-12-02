@@ -190,13 +190,14 @@ def _rebase_included(child: configparser.RawConfigParser, child_path: str, base_
             keys = [k for k in child.options(section) if k not in DEPENDENCY_SETTINGS]
         else:
             keys = []
-        keys += [k for k in child.options(section) if k in fobos_paths.path_keys(section, included=True)]
+        paths = fobos_paths.path_keys(section, included=True)
+        keys += [k for k in child.options(section) if fobos_paths.base_key(k) in paths]
         for key in keys:
             value = child.get(section, key)
             if section == "dependencies" and key not in fobos_paths.SECTION_PATH_KEYS["dependencies"]:
                 rebased = fobos_paths.rebase_dependency(value, child_dir, base_dir)
             else:
-                rebased = fobos_paths.rebase_value(key, value, child_dir, base_dir)
+                rebased = fobos_paths.rebase_value(fobos_paths.base_key(key), value, child_dir, base_dir)
             if rebased == value:
                 continue
             if fobos_paths.RELATIVE_TO_FOBOS:
@@ -762,7 +763,10 @@ def link_words(text: str) -> list[str]:
     return options
 
 
-SHELL_KEYS = frozenset({"setup", "check"})  # [scheduler]/[verification] setup, [ecosystem] check: run by bash
+# the keys read as written (FoBiS 4.0, issue #208): shell lines, and Slurm's #SBATCH option lines
+RAW_KEYS = frozenset(
+    {("scheduler", "setup"), ("verification", "setup"), ("ecosystem", "check"), ("scheduler", "options")}
+)
 
 
 def read_config(
@@ -776,7 +780,8 @@ def read_config(
     """
     Read a fobos (or the user configuration): `` ;`` and `` #`` (after a blank) start an inline comment in every value
     (FoBiS 4.0, issue #208), except in the shell commands, where they mean what the shell says: the ``[rule-*]``
-    sections and the `SHELL_KEYS`, read as written.
+    sections and the `RAW_KEYS` (``setup``, ``[ecosystem] check``, ``[scheduler] options``: ``#SBATCH`` lines), read as
+    written.
     """
     parsers = []
     for prefixes in ((";", "#"), None):
@@ -788,7 +793,7 @@ def read_config(
     stripped, raw = parsers
     for section in raw.sections():
         for key, value in raw.items(section, raw=True):
-            if section.startswith("rule-") or key in SHELL_KEYS:
+            if section.startswith("rule-") or (section, key) in RAW_KEYS:
                 stripped.set(section, key, value)
     return stripped
 
@@ -1208,10 +1213,11 @@ class Fobos:
                         setattr(cliargs, item[0], values)
                     else:
                         setattr(cliargs, item[0], item[1])
-            here = self.project_dir()
-            if here and "build_dir" in cliargs_dict and "build_dir" not in explicit:
-                if not self.fobos.has_option(self.mode, "build_dir"):  # the default build directory: next to the fobos
-                    cliargs.build_dir = here
+        here = self.project_dir()
+        explicit_build_dir = cliargs_dict.get("build_dir_explicit")
+        if here and "build_dir" in cliargs_dict and not explicit_build_dir:
+            if not (self.mode and self.fobos.has_option(self.mode, "build_dir")):  # the default: next to the fobos
+                cliargs.build_dir = here
         return
 
     def project_dir(self) -> str:
@@ -1326,6 +1332,8 @@ class Fobos:
                 sys.exit(2)
             matches = qualifier == compiler if qualifier in KEY_COMPILERS else qualifier == system
             kind = "compiler" if qualifier in KEY_COMPILERS else "system"
+            if name in fobos_paths.MODE_PATH_KEYS or name in fobos_paths.NAMED_FILE_KEYS:
+                value = self.path_value(self.mode, name, value)  # a path, as its plain key (issue #207)
             qualified.append({"key": key, "name": name, "kind": kind, "value": value, "applied": matches})
         order = {"compiler": 0, "system": 1}
         applying = sorted((q for q in qualified if q["applied"]), key=lambda q: order[q["kind"]])
@@ -1418,7 +1426,7 @@ class Fobos:
           return of the value: if toprint==False the value is return otherwise is printed to stdout
         """
         output = ""
-        build_dir = self.get(option="build_dir", mode=mode, toprint=False)
+        build_dir = self.get(option="build_dir", mode=mode, toprint=False) or self.project_dir()
         mklib = self.get(option="mklib", mode=mode, toprint=False)
         if self.fobos:
             self._set_mode(mode=mode)
@@ -2461,7 +2469,9 @@ class Fobos:
         if self.fobos.has_option("coverage", "format"):
             config["format"] = self.fobos.get("coverage", "format").split()
         if self.fobos.has_option("coverage", "output_dir"):
-            config["output_dir"] = self.fobos.get("coverage", "output_dir").strip()
+            config["output_dir"] = self.path_value(
+                "coverage", "output_dir", self.fobos.get("coverage", "output_dir").strip()
+            )
         if self.fobos.has_option("coverage", "exclude"):
             config["exclude"] = self.fobos.get("coverage", "exclude").split()
         if self.fobos.has_option("coverage", "fail_under"):

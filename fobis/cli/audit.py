@@ -20,8 +20,9 @@ from .registry import _fail
 
 
 def _deps_dir(fobos: str) -> tuple[str, dict[str, str]]:
-    config = configparser.RawConfigParser(strict=False)
-    config.read(fobos, encoding="utf-8")
+    from ..Fobos import read_config
+
+    config = read_config(fobos, case_insensitive=True, strict=False, encoding="utf-8")
     specs = dict(config.items("dependencies")) if config.has_section("dependencies") else {}
     deps_dir = specs.pop("deps_dir", ".fobis_deps").strip()
     specs.pop("transitive", None)

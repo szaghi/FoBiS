@@ -57,3 +57,25 @@ def test_an_included_file_and_a_rule(tmp_path):
         [sys.executable, "-m", "fobis", "rule", "--get", "cflags"], cwd=tmp_path, capture_output=True, text=True
     )
     assert get.stdout.strip() == "-c -O0"
+
+
+def test_slurm_option_lines_and_the_installer_check(tmp_path):
+    """[scheduler] options holds #SBATCH lines, read as written; [installer] check names a rule: its comment goes."""
+    (tmp_path / "fobos").write_text(
+        "[scheduler]\noptions = #SBATCH --gres=gpu:1\n          --mem=8G ; memory\n"
+        "[installer]\ncheck = smoke ; after install\n[rule-smoke]\nrule = true\n"
+    )
+    config = read_config(str(tmp_path / "fobos"))
+    assert config.get("scheduler", "options").split("\n")[0] == "#SBATCH --gres=gpu:1"
+    assert config.get("installer", "check") == "smoke"
+
+
+def test_the_scheduler_and_audit_read_the_comments_away(tmp_path):
+    from fobis.cli.audit import _deps_dir
+    from fobis.verification.scheduler import load_config
+
+    user = tmp_path / "config.ini"
+    user.write_text("[scheduler]\naccount = proj1 ; my account\n")
+    assert load_config(None, user_config=str(user)).account == "proj1"
+    (tmp_path / "fobos").write_text("[dependencies]\ndeps_dir = deps ; vendored here\n")
+    assert _deps_dir(str(tmp_path / "fobos"))[0] == str(tmp_path / "deps")
