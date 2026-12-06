@@ -7,6 +7,7 @@ $ cd mathx && fobis scaffold status
   OK       scripts/install.sh
   OK       scripts/compute-coverage.sh
   OK       docs/package.json
+  OK       docs/.vitepress/theme/fonts.css
   OK       cliff.toml
   OK       docs/guide/contributing.md
   OK       CONTRIBUTING.md
