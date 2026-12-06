@@ -364,7 +364,7 @@ adds this boilerplate.
 
 | Category | Files | `sync` |
 |---|---|---|
-| verbatim | `scripts/release.sh`, `scripts/run_tests.sh`, `scripts/compute-coverage.sh`, `docs/package.json`, `cliff.toml`, `LICENSE.gpl3.md` | overwrites |
+| verbatim | `scripts/release.sh`, `scripts/run_tests.sh`, `scripts/compute-coverage.sh`, `docs/package.json`, `docs/.vitepress/theme/fonts.css` (the family's fonts, IBM Plex Sans and Plex Mono through @fontsource), `cliff.toml`, `LICENSE.gpl3.md` | overwrites |
 | templated | `.github/workflows/ci.yml`, `docs.yml`, `release.yml` (`{{NAME}}`) and `install.yml`, with the `[scaffold]` keys below; `scripts/install.sh`, the [one-line installer](./installer), with the `[installer]` keys | overwrites with the rendered text |
 | templated, optional | `.github/workflows/docs-examples.yml`, `doctests-sync.yml`, `fpm.yml`, `matrix.yml`, each while its `[scaffold]` key is set ([below](#optional-workflows)) | overwrites with the rendered text |
 | init-only | `fobos`, `fpm.toml`, `docs/ford.md` (rendered when created), `docs/guide/contributing.md`; `scripts/ci/matrix.sh` while `matrix` is set | never: yours after `init` |
