@@ -684,7 +684,34 @@ def test_the_cmake_package_of_a_compiler(tmp_path):
     assert "version: 1.4.2" in _cmake_consumer(tmp_path, prefix, env, want="1.5").replace("\n", " ")
 
 
-def test_a_cmake_package_of_the_project_is_kept(tmp_path):
+def _slow(tmp_path: Path, env: dict[str, str], tool: str, when: str = "*") -> None:
+    """*tool*, first on PATH, still writing 0.3 s after its real output when its arguments match *when*: a reader that
+    closed the pipe at its first match kills it, and under pipefail the pipeline fails though the match was found."""
+    path = tmp_path / "slow" / tool
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        f'#!/bin/bash\n{shutil.which(tool)} "$@"; status=$?\n'
+        f'case "$*" in {when}) sleep 0.3; echo ;; esac\nexit $status\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+    env["PATH"] = f"{path.parent}{os.pathsep}{env['PATH']}"
+
+
+def test_the_mode_is_found_while_fobis_still_lists_the_others(tmp_path):
+    """HDFor v0.1.0 in a container: this check failed 16 times in 160, with 'the fobos has no mode static-gnu'."""
+    _need("gfortran", "fobis")
+    env = _real_env(tmp_path)
+    _slow(tmp_path, env, "fobis", "*--lmodes*")
+    args = ("--source", str(FIXTURE), "--build", "fobis", "--prefix", str(tmp_path / "prefix"), "--fc", "gfortran")
+    out = _run(_render(tmp_path), env, *args)
+    assert out.returncode == 0, out.stderr
+    out = _run(_render(tmp_path, mode_gnu="absent"), env, *args)  # a mode that is not there is still an error
+    assert out.returncode == 1 and "the fobos has no mode absent" in out.stderr
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_a_cmake_package_of_the_project_is_kept(tmp_path, slow):
     """cmake = true with a CMake build installing its own package: that one stays, none is written."""
     _need("gfortran", "cmake")
     src = tmp_path / "src-own"
@@ -695,9 +722,12 @@ def test_a_cmake_package_of_the_project_is_kept(tmp_path):
             "install(EXPORT demo FILE demoConfig.cmake NAMESPACE demo:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake)\n"
         )
     prefix = tmp_path / "prefix"
+    env = _real_env(tmp_path)
+    if slow:
+        _slow(tmp_path, env, "tr")
     out = _run(
         _render(tmp_path, cmake="true"),
-        _real_env(tmp_path),
+        env,
         *("--source", str(src), "--build", "cmake", "--prefix", str(prefix), "--fc", "gfortran"),
     )
     assert out.returncode == 0, out.stderr

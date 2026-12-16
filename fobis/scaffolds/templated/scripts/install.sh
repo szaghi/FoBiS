@@ -363,7 +363,9 @@ fi
 say "building and installing with $BUILD (log: $LOG)"
 case $BUILD in
   fobis)
-    fobis build --lmodes 2> /dev/null | grep -qw -- "$MODE" \
+    # read whole, then searched: grep -q would close the pipe on a fobis still writing, an error under pipefail
+    modes=$(fobis build --lmodes 2> /dev/null) || true
+    grep -qw -- "$MODE" <<< "$modes" \
       || die "the fobos has no mode $MODE (set [installer] mode_$FAMILY to one of: fobis build --lmodes)"
     run fobis build --mode "$MODE" ${VARSETS:+--varset "$VARSETS"} --fc "$FC_USED" --track-build \
       || die "fobis build failed"
@@ -607,7 +609,7 @@ write_cmake_package() {
   } > "$dir/$LOWER_NAME-config-version.cmake"
 }
 if [ "$CMAKE_PACKAGE" = true ] \
-  && ! tr '[:upper:]' '[:lower:]' < "$WORK/new" | grep -qE "(^|/)$LOWER_NAME(-config|config)\.cmake$"; then
+  && ! grep -qiE "(^|/)$LOWER_NAME(-config|config)\.cmake$" "$WORK/new"; then
   write_cmake_package
 fi
 if [ -n "$REQUIRES" ] && command -v pkg-config > /dev/null && ! pkg-config --exists "$REQUIRES" 2> /dev/null; then
