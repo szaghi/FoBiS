@@ -131,3 +131,41 @@ def test_fpm_missing_is_an_error(tmp_path, monkeypatch):
     (src / "fpm.toml").write_text('name = "vecs"\n')
     with pytest.raises(backends.BackendError, match="fpm package and fpm is not on PATH"):
         backends.install_fpm(str(src), detect("gnu"), str(tmp_path / "prefix"))
+
+
+def shapes_package() -> dict[str, str]:
+    """An fpm library with no dependency, its sources in a directory of its own, and an application and a test."""
+    return {
+        "fpm.toml": 'name = "shapes"\nversion = "0.1.0"\n\n[library]\nsource-dir = "lib"\n',
+        "lib/vecs.f90": "module vecs\nimplicit none\ncontains\npure real(8) function norm2d(x, y)\n"
+        "real(8), intent(in) :: x, y\nnorm2d = sqrt(x*x + y*y)\nend function norm2d\nend module vecs\n",
+        "lib/unused.f90": "module unused\nend module unused\n",
+        "app/shapes_app.f90": "program shapes_app\nprint *, 'app'\nend program shapes_app\n",
+        "test/check.f90": "program check\nuse vecs\nprint *, norm2d(0.d0, 0.d0)\nend program check\n",
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="issue #226: use=sources is ignored, fpm builds the package")
+@needs_fpm
+def test_use_sources_overrules_fpm(tmp_path, monkeypatch, capsys):
+    shapes = remote(tmp_path, "shapes", shapes_package())
+    root = project(tmp_path, f"shapes = {shapes} :: use=sources\n")
+    monkeypatch.chdir(root)
+    code, out = fobis("fetch", capsys=capsys)
+    assert code == 0, out
+    assert "with fpm" not in out
+    assert not (root / ".fobis_deps" / ".prefix" / "shapes").exists()
+    config = (root / ".fobis_deps" / ".deps_config.ini").read_text()
+    assert "src = .fobis_deps/shapes" in config and "prefix" not in config
+
+
+@needs_fpm
+def test_without_use_fpm_still_builds_the_package(tmp_path, monkeypatch, capsys):
+    shapes = remote(tmp_path, "shapes", shapes_package())
+    root = project(tmp_path, f"shapes = {shapes}\n")
+    monkeypatch.chdir(root)
+    code, out = fobis("fetch", capsys=capsys)
+    assert code == 0, out
+    assert "Building shapes with fpm" in out
+    config = (root / ".fobis_deps" / ".deps_config.ini").read_text()
+    assert "prefix = .fobis_deps/.prefix/shapes=.fobis_deps/shapes" in config and "src =" not in config
