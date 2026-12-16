@@ -46,8 +46,9 @@ installs them into `.fobis_deps/.prefix`:
 
 <<< @/examples/output/7-packages/06/run.txt{console}
 
-- **fpm is required** for a package that has an `fpm.toml` and no fobos: FoBiS never compiles an fpm package itself.
-  fpm fetches the package's own fpm dependencies.
+- **fpm is required** for a package that has an `fpm.toml` and no fobos.
+  fpm fetches the package's own fpm dependencies. With `use=sources` on its line FoBiS compiles it with your sources
+  instead: see [the cookbook](/cookbook/packages#an-fpm-package-compiled-with-your-sources).
 - **CMake installs no module file** by default: FoBiS collects the ones the build made.
 - **Only the compiler reaches them**, not the mode's other flags: a flag that changes the binary interface
   (`-fdefault-real-8`) does not reach a package built by fpm or CMake.

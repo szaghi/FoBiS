@@ -400,6 +400,7 @@ def _fetch_dependencies(configuration, fetcher, print_n, print_w) -> list[dict] 
 
         # Where the URL leads: a git repository (a redirect page followed) or a release manifest (static hosting)
         from .registry.manifest import SourceError, locate
+        from .registry.sources import library_dir
 
         try:
             located = locate(parsed["url"])
@@ -419,6 +420,8 @@ def _fetch_dependencies(configuration, fetcher, print_n, print_w) -> list[dict] 
             backend_prefix = _built_by_backend(configuration, fetcher, name, parsed, dep_info["path"], print_n, print_w)
             if backend_prefix:
                 dep_info["prefix"] = backend_prefix
+            elif "src" not in parsed and fetcher.is_compiled_fpm_package(parsed, dep_info["path"]):
+                dep_info["library"] = library_dir(dep_info["path"], "fpm")
             deps_info.append({**dep_info, "mode": parsed.get("mode", ""), "use": use_mode, "dev": dev})
             lock_entries.append({**lock_entry, **({"dev": "true"} if dev else {})})
             continue
@@ -472,9 +475,11 @@ def _fetch_dependencies(configuration, fetcher, print_n, print_w) -> list[dict] 
         if backend_prefix is None and not configuration.cliargs.no_build and use_mode == "fobos":
             fetcher.build_dep(name, dep_path, mode=parsed.get("mode"))
 
+        as_library = "src" not in parsed and fetcher.is_compiled_fpm_package(parsed, dep_path)
         deps_info.append(
             {"name": name, "path": dep_path, "mode": parsed.get("mode", ""), "use": use_mode, "dev": dev}
             | ({"prefix": backend_prefix} if backend_prefix else {})
+            | ({"library": library_dir(dep_path, "fpm")} if as_library else {})
         )
 
         # The content identity: a tag of the lock that now names another tree has been moved (a release changed)
@@ -637,10 +642,13 @@ def _resolve_transitive(configuration, fetcher, deps, print_n, print_w):
 
 def _built_by_backend(configuration, fetcher, name, parsed, dep_path, print_n, print_w):
     """
-    A dependency without a fobos is built by its own build system, never compiled by FoBiS as sources: an fpm.toml
+    A dependency without a fobos is built by its own build system, not compiled by FoBiS as sources: an fpm.toml
     -> fpm (required on PATH), else a CMakeLists.txt or Makefile, or a ``recipe=`` in its spec (which wins). It is
     installed into ``<deps_dir>/.prefix/<name>`` with the compiler of the project's default mode; the build then reads
     its module files and libraries from there. Returns that prefix, or None (a fobos: FoBiS compiles it).
+
+    ``use=sources`` written in the spec overrules the backend (issue #226): the sources are compiled with the project,
+    by the compiler and with the flags of each mode. A ``recipe=`` of the spec wins over it.
     """
     import json as _json
 
@@ -651,6 +659,13 @@ def _built_by_backend(configuration, fetcher, name, parsed, dep_path, print_n, p
     from .utils import fobis_command
 
     if not os.path.isdir(dep_path):
+        return None
+    prefix = os.path.join(fetcher.deps_dir, ".prefix", name)
+    if parsed.get("use") == "sources" and not parsed.get("recipe"):
+        if os.path.isdir(prefix):  # built by its backend before the option was written
+            shutil.rmtree(prefix)
+        if fetcher.is_compiled_fpm_package(parsed, dep_path):
+            _check_fpm_package_as_sources(configuration, fetcher, name, parsed, dep_path, print_n, print_w)
         return None
     recipe = None
     try:
@@ -667,7 +682,6 @@ def _built_by_backend(configuration, fetcher, name, parsed, dep_path, print_n, p
         recipe is None and os.path.isfile(os.path.join(dep_path, "fobos"))
     ):
         return None
-    prefix = os.path.join(fetcher.deps_dir, ".prefix", name)
     if configuration.cliargs.no_build:
         return prefix
     try:
@@ -700,6 +714,45 @@ def _built_by_backend(configuration, fetcher, name, parsed, dep_path, print_n, p
     return prefix
 
 
+def _check_fpm_package_as_sources(configuration, fetcher, name, parsed, dep_path, print_n, print_w) -> None:
+    """
+    An fpm package compiled with the project: what fpm would have done for it and FoBiS does not is said at the fetch.
+    A dependency of its ``fpm.toml`` that the project does not list is a failure: its modules would not be found.
+    """
+    from .fpm import FpmError, compiled_by_fobis, load_toml
+    from .registry.index import normalise_source
+    from .registry.sources import library_dir
+
+    try:
+        with open(os.path.join(dep_path, "fpm.toml"), encoding="utf-8") as handle:
+            manifest = load_toml(handle.read())
+    except (OSError, FpmError, ValueError) as error:
+        print_w(f"Error: {name}: its fpm.toml: {error}")
+        fetcher.failures.append(f"{name}: fpm.toml not readable")
+        return
+    declared = set()
+    for other, spec in configuration.fobos.get_dependencies().items():
+        declared.add(other.lower())
+        try:
+            declared.add(normalise_source(fetcher.parse_dep_spec(spec).get("url", "")))
+        except ValueError:
+            continue  # reported by the fetch of that dependency
+    missing, notes = compiled_by_fobis(manifest, dep_path, declared, own_dirs="src" in parsed)
+    if "src" not in parsed and not os.path.isdir(library_dir(dep_path, "fpm")):
+        print_w(f"Error: {name}: its library directory is not in {dep_path}: name the directories to compile with src=")
+        fetcher.failures.append(f"{name}: no library directory")
+        return
+    print_n(f"{name}: an fpm package, its library compiled with your sources (use=sources)")
+    for note in notes:
+        print_w(f"Warning: {name}: {note}")
+    if missing:
+        print_w(
+            f"Error: {name}: with use=sources its own dependencies are not fetched: add to your [dependencies] "
+            + ", ".join(missing)
+        )
+        fetcher.failures.append(f"{name}: dependencies of its fpm.toml not in your [dependencies]")
+
+
 def _check_module_collisions(deps_info, fetcher, print_w) -> None:
     """
     Two fetched dependencies defining the same module cannot be linked into one program: report it before anything
@@ -716,7 +769,7 @@ def _check_module_collisions(deps_info, fetcher, print_w) -> None:
                 {f[:-4].lower() for _d, _s, files in os.walk(dep["prefix"]) for f in files if f.endswith(".mod")}
             )
         elif os.path.isdir(dep["path"]):
-            modules = scan_modules(dep["path"])
+            modules = scan_modules(dep.get("library") or dep["path"])
         else:
             modules = []
         for module in modules:

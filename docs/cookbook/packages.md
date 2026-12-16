@@ -253,24 +253,47 @@ it, with the `fobis add INDEX:NAME` command that adds it (read from the cached i
 |---|---|
 | a `recipe=` (yours, or copied from an index by `add`) | the recipe |
 | a fobos | FoBiS, as part of your project (`use=sources`) or as a library (`use=fobos`) |
-| an `fpm.toml` and no fobos | fpm itself: `fpm build --profile release --compiler <your compiler>` |
+| an `fpm.toml` and no fobos | fpm itself: `fpm build --profile release --compiler <your compiler>`; FoBiS, as part of your project, when its line says `use=sources` ([below](#an-fpm-package-compiled-with-your-sources)) |
 | a `CMakeLists.txt` or a `Makefile` only | CMake or make (see [below](#cmake-make-and-other-packages)) |
 
 An fpm package is installed into `.fobis_deps/.prefix/NAME`: its library archive and module files. Your build compiles
-none of its sources and none of its programs.
+none of its sources and none of its programs, unless its line says `use=sources`.
 
-- **fpm is required** for a dependency that has no fobos: without fpm on PATH, `fetch` fails and says so. FoBiS
-  never compiles an fpm package itself.
+- **fpm is required** for such a dependency: without fpm on PATH, `fetch` fails and says so.
 - **Its own dependencies come with it:** fpm fetches what the package's `fpm.toml` requires and puts their objects
   in the package's archive. FoBiS does not see them: `fobos.lock` and `--frozen` pin the package, not what fpm
   fetched for it.
 - **The same module twice is an error:** when your fobos also fetches a package that an fpm dependency brings with
   it, `fetch` names both and fails before anything compiles. Keep one of them.
+- **One compiler:** that of your default mode. The modes of another compiler cannot read its module files: use
+  `use=sources`.
 - **Only the compiler is passed to fpm**, with the release profile and `-fPIC`: the module files are your compiler's.
   Your mode's other flags are not, so a flag changing the binary interface (`-fdefault-real-8`) does not reach an
   fpm dependency.
 - **Examples and programs are not built:** fpm builds the library from a copy of the package whose manifest drops
   them, so a demo that does not compile cannot stop the library.
+
+### An fpm package compiled with your sources
+
+```ini
+[dependencies]
+zip-fortran = https://github.com/jacobwilliams/zip-fortran :: tag=0.8.0 :: use=sources
+```
+
+`use=sources`, written, overrules fpm (and CMake and make): each of your modes compiles the package with its own compiler and
+its own flags, only the modules that your program uses. It is the way for a project with modes for several compilers, and fpm
+is not needed.
+
+- **Its library only:** the `source-dir` of the manifest's `[library]` (`src` without it) is scanned, not its
+  applications, tests and examples. `src=DIR` names other directories.
+- **Its own dependencies are yours to list:** `fetch` fails and names those of its `fpm.toml` that your `[dependencies]` do
+  not have.
+- **The rest of its manifest is not applied:** `fetch` warns of macros, libraries to link, `mpi`, `openmp` and other
+  metapackages, and of an include directory, and says which key of your modes takes each.
+- **A `recipe=` wins:** with one the package is built by it.
+- **Fetch again** after adding or removing the option.
+
+Without `use=sources` nothing changes: `sources` is the default of a package with a fobos, or with no build system of its own.
 
 ## Install a package for your compiler
 

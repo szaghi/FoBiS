@@ -98,7 +98,7 @@ resolves the range again.
 
 ```ini
 [dependencies]
-; compiled with your sources and your flags (use=sources is the default)
+; it has a fobos: compiled with your sources and your flags (use=sources is the default)
 penf   = https://github.com/szaghi/PENF :: tag=v2.0.1
 ; built by its own fobos in its mode, its library linked
 stdlib = https://github.com/fortran-lang/stdlib :: tag=v0.5.0 :: use=fobos :: mode=gnu
@@ -106,12 +106,13 @@ stdlib = https://github.com/fortran-lang/stdlib :: tag=v0.5.0 :: use=fobos :: mo
 
 | | `use=sources` (default) | `use=fobos` |
 |---|---|---|
-| The dependency needs a fobos | no | yes |
+| The dependency needs a fobos | no, but then write `use=sources`: without it, its own fpm, CMake or make builds it | yes |
 | `fobis fetch` | clones | clones, then runs `fobis build [--mode MODE]` in it |
 | `fobis build` | its directory joins your sources, unless a `src` path already covers it | rebuilds it first (up to date: nothing compiled), adds its `mod_dir` to the include path, links its library by full path |
 
 - **`use=sources` takes your flags:** one compiler, one set of options for the whole program. It suits small,
-  source-distributed libraries, and needs nothing from the dependency's fobos.
+  source-distributed libraries, and needs nothing from the dependency's fobos. For an fpm package see
+  [An fpm package compiled with your sources](./packages#an-fpm-package-compiled-with-your-sources).
 - **`use=fobos` takes its own:** the dependency's mode must build a library (`mklib`, `output`); without `mode=`
   its default mode is used. Its directory is excluded from your source scan, so nothing is compiled twice.
 - **`fetch --no-build`** only defers the build: the next `fobis build` builds a `use=fobos` dependency anyway.

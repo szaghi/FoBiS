@@ -1,7 +1,7 @@
-"""fpm packages are built by fpm, never compiled by FoBiS: a fetched fpm dependency (its own fpm dependency comes with
-it, a broken example or program does not stop its library, the project builds no program of it), the module
-collision between what fpm brings and what the fobos fetches, ``pkg install`` (library, then applications as a second
-step), and fpm missing."""
+"""fpm packages are built by fpm, unless ``use=sources`` says to compile them with the project (issue #226): a fetched
+fpm dependency (its own fpm dependency comes with it, a broken example or program does not stop its library, the
+project builds no program of it), the module collision between what fpm brings and what the fobos fetches, ``pkg
+install`` (library, then applications as a second step), and fpm missing."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ import subprocess
 
 import pytest
 
+from fobis.Fetcher import Fetcher
 from fobis.fobis import run_fobis
+from fobis.fpm import compiled_by_fobis
 from fobis.registry import backends
 from fobis.registry.toolchain import detect
 from tests.registry_helpers import cli, isolate, remote
@@ -145,7 +147,6 @@ def shapes_package() -> dict[str, str]:
     }
 
 
-@pytest.mark.xfail(strict=True, reason="issue #226: use=sources is ignored, fpm builds the package")
 @needs_fpm
 def test_use_sources_overrules_fpm(tmp_path, monkeypatch, capsys):
     shapes = remote(tmp_path, "shapes", shapes_package())
@@ -157,6 +158,13 @@ def test_use_sources_overrules_fpm(tmp_path, monkeypatch, capsys):
     assert not (root / ".fobis_deps" / ".prefix" / "shapes").exists()
     config = (root / ".fobis_deps" / ".deps_config.ini").read_text()
     assert "src = .fobis_deps/shapes" in config and "prefix" not in config
+    code, out = fobis("build", capsys=capsys)
+    assert code == 0, out
+    build = root / "build"
+    programs = sorted(f.name for f in build.iterdir() if f.is_file() and os.access(f, os.X_OK))
+    assert programs == ["main"]  # its library only, neither the application nor the test
+    assert (build / "mod" / "vecs.mod").is_file()  # compiled by the mode's compiler, in the mode's directory
+    assert subprocess.run([str(build / "main")], capture_output=True, text=True).stdout.strip() == "5.0"
 
 
 @needs_fpm
@@ -169,3 +177,71 @@ def test_without_use_fpm_still_builds_the_package(tmp_path, monkeypatch, capsys)
     assert "Building shapes with fpm" in out
     config = (root / ".fobis_deps" / ".deps_config.ini").read_text()
     assert "prefix = .fobis_deps/.prefix/shapes=.fobis_deps/shapes" in config and "src =" not in config
+
+
+@needs_fpm
+def test_use_sources_written_after_a_fetch(tmp_path, monkeypatch, capsys):
+    """What fpm built before the option was written is not left behind, and removing the option brings fpm back."""
+    shapes = remote(tmp_path, "shapes", shapes_package())
+    root = project(tmp_path, f"shapes = {shapes}\n")
+    monkeypatch.chdir(root)
+    fobos, prefix = root / "fobos", root / ".fobis_deps" / ".prefix" / "shapes"
+    assert fobis("fetch", capsys=capsys)[0] == 0 and prefix.is_dir()
+    text = fobos.read_text()
+    fobos.write_text(text.replace(shapes, f"{shapes} :: use=sources"))
+    assert fobis("fetch", capsys=capsys)[0] == 0 and not prefix.exists()
+    fobos.write_text(text)
+    assert fobis("fetch", capsys=capsys)[0] == 0 and prefix.is_dir()
+
+
+@needs_fpm
+def test_use_sources_asks_for_the_dependencies_of_the_package(tmp_path, monkeypatch, capsys):
+    kindsx = remote(tmp_path, "kindsx", KINDSX)
+    vecs = remote(tmp_path, "vecs", vecs_package(kindsx))
+    root = project(tmp_path, f"vecs = {vecs} :: use=sources\n")
+    monkeypatch.chdir(root)
+    code, out = fobis("fetch", capsys=capsys)
+    assert code == 1
+    assert f"add to your [dependencies] kindsx ({kindsx})" in out
+    for line in (f"kindsx = {kindsx} :: use=sources\n", f"another_name = {kindsx} :: use=sources\n"):
+        (root / "fobos").write_text((root / "fobos").read_text().split("[dependencies]")[0] + "[dependencies]\n")
+        with open(root / "fobos", "a") as handle:
+            handle.write(f"vecs = {vecs} :: use=sources\n{line}")
+        code, out = fobis("fetch", capsys=capsys)
+        assert code == 0, out
+        code, out = fobis("build", capsys=capsys)
+        assert code == 0, out
+        shutil.rmtree(root / "build")
+
+
+def test_a_recipe_wins_over_use_sources(tmp_path):
+    (tmp_path / "fpm.toml").write_text('name = "shapes"\n')
+    spec = {"url": "file:///shapes", "use": "sources"}
+    assert Fetcher.is_compiled_fpm_package(spec, str(tmp_path))
+    assert not Fetcher.is_compiled_fpm_package(spec | {"recipe": "shapes.recipe"}, str(tmp_path))
+    assert not Fetcher.is_compiled_fpm_package({"url": "file:///shapes"}, str(tmp_path))
+    assert not Fetcher.is_compiled_fpm_package({"path": "shapes", "use": "sources"}, str(tmp_path))
+    (tmp_path / "fobos").write_text("")
+    assert not Fetcher.is_compiled_fpm_package(spec, str(tmp_path))
+
+
+def test_what_is_lost_without_fpm(tmp_path):
+    (tmp_path / "include").mkdir()
+    manifest = {
+        "version": "1.2.0",
+        "dependencies": {
+            "openmp": "*", "hdf5": "*", "stdlib": "*", "near": {"path": "near"},
+            "far": {"git": "https://GitHub.com/a/far.git"}, "known": {"git": "https://github.com/a/known"},
+        },
+        "dev-dependencies": {"test-drive": {"git": "https://github.com/fortran-lang/test-drive"}},
+        "preprocess": {"cpp": {"macros": ["FAST", "V={version}"]}},
+        "build": {"link": "z"},
+    }  # fmt: skip
+    missing, notes = compiled_by_fobis(manifest, str(tmp_path), {"known"})
+    assert [m.split(" ")[0] for m in missing] == ["far", "near", "stdlib"]
+    text = "\n".join(notes)
+    assert "openmp = True" in text and "hdf5" in text and "-DFAST -DV=1.2.0" in text and "links z" in text
+    assert str(tmp_path / "include") in text and len(notes) == 5
+    missing, _ = compiled_by_fobis(manifest, str(tmp_path), {"https://github.com/a/far", "stdlib", "known"}, True)
+    assert missing == []
+    assert compiled_by_fobis({"name": "plain"}, str(tmp_path / "include"), set()) == ([], [])

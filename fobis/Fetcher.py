@@ -201,6 +201,20 @@ class Fetcher:
         return os.path.normpath(os.path.join(os.path.dirname(fobos_file or ""), os.path.expanduser(path)))
 
     @staticmethod
+    def is_compiled_fpm_package(parsed: dict[str, str], dep_dir: str) -> bool:
+        """
+        Whether a fetched dependency is an fpm package that ``use=sources``, written in its spec, has compiled with the
+        project (issue #226). Without the option fpm builds it; a ``recipe=`` of the spec, or a fobos, decides first.
+        """
+        return (
+            "url" in parsed
+            and parsed.get("use") == "sources"
+            and not parsed.get("recipe")
+            and os.path.isfile(os.path.join(dep_dir, "fpm.toml"))
+            and not os.path.isfile(os.path.join(dep_dir, "fobos"))
+        )
+
+    @staticmethod
     def path_excludes(dep_dir: str) -> list[str]:
         """
         Return the directories of a path dependency that its source scan must skip.

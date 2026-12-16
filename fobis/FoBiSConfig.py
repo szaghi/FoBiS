@@ -353,12 +353,18 @@ class FoBiSConfig:
     def _restrict_dependency_sources(self, fetcher) -> None:
         """``name = URL :: src=DIR[,DIR]`` (or ``path=...``): of that dependency, only the listed directories
         (relative to its own) are scanned: its tests, examples and documentation snippets are never parsed nor
-        compiled (issue #218). Kept in ``cliargs.dependency_sources`` {dependency dir: [dirs]} for `parse_files`."""
+        compiled (issue #218). Of an fpm package compiled with the project (``use=sources``) only the library, unless
+        ``src=`` says otherwise. Kept in ``cliargs.dependency_sources`` {dependency dir: [dirs]} for `parse_files`."""
+        from .registry.sources import library_dir
+
         restricted: dict[str, list[str]] = {}
         for name, spec in self.fobos.get_dependencies().items():
             try:
                 parsed = fetcher.parse_dep_spec(spec)
                 if "src" not in parsed:
+                    if "url" in parsed and fetcher.is_compiled_fpm_package(parsed, fetcher.dep_dir(name)):
+                        dep_dir = os.path.normpath(fetcher.dep_dir(name))
+                        restricted[dep_dir] = [library_dir(dep_dir, "fpm")]
                     continue
                 if "path" in parsed:
                     dep_dir = fetcher.resolve_path(parsed["path"], getattr(self.fobos, "filename", "") or "")

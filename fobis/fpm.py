@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 METAPACKAGE_KEYS = {"mpi": "mpi", "openmp": "openmp"}  # fpm metapackage -> fobos mode key set to True
+SYSTEM_METAPACKAGES = frozenset({"blas", "hdf5", "netcdf"})  # fpm metapackages naming libraries of the system
 
 
 class FpmError(Exception):
@@ -679,6 +680,59 @@ def _dependencies(manifest: dict, root: str, notes: list[str]) -> tuple[list[str
 
     add(manifest, ".", "", "")
     return list(lines.values()), mode_keys
+
+
+def compiled_by_fobis(manifest: dict, root: str, declared: set[str], own_dirs: bool = False) -> tuple[list, list]:
+    """
+    What is lost when FoBiS compiles the library of an fpm package with the project (``use=sources``), instead of fpm.
+
+    Parameters
+    ----------
+    manifest : dict
+      the package's ``fpm.toml``, read
+    root : str
+      the package's directory
+    declared : set[str]
+      the names (lower case) and the normalised URLs of the project's own dependencies
+    own_dirs : bool
+      the project lists the directories to compile (``src=``): the package's path dependencies are its choice
+
+    Returns
+    -------
+    tuple[list, list]
+      the dependencies the package needs and the project does not list; notes on what the manifest asks and the build
+      of the project does not do
+    """
+    from .registry.index import normalise_source
+
+    missing, notes = [], []
+    for name, spec in sorted((manifest.get("dependencies") or {}).items()):
+        if name.lower() in declared:
+            continue
+        if isinstance(spec, str) and name in METAPACKAGE_KEYS:
+            notes.append(f"it uses {name}: set {METAPACKAGE_KEYS[name]} = True in your modes")
+        elif isinstance(spec, str) and name in SYSTEM_METAPACKAGES:
+            notes.append(f"it uses {name}: give your modes its include directory and libraries")
+        elif isinstance(spec, dict) and "git" in spec:
+            if normalise_source(str(spec["git"])) not in declared:
+                missing.append(f"{name} ({spec['git']})")
+        elif isinstance(spec, dict) and "path" in spec:
+            if not own_dirs:
+                missing.append(f"{name} (its directory {spec['path']}: add it with src=)")
+        else:
+            missing.append(name)
+    cpp = (manifest.get("preprocess") or {}).get("cpp")
+    if cpp is not None:
+        macros = _as_list(cpp.get("macros") if isinstance(cpp, dict) else None)
+        flags = " ".join(f"-D{_macro(m, str(manifest.get('version', '')))}" for m in macros)
+        notes.append("its sources are preprocessed" + (f": add {flags} to preproc in your modes" if flags else ""))
+    link = _as_list((manifest.get("build") or {}).get("link"))
+    if link:
+        notes.append(f"it links {' '.join(link)}: add them to ext_libs in your modes")
+    for directory in _as_list((manifest.get("library") or {}).get("include-dir", "include")):
+        if os.path.isdir(os.path.join(root, directory)):
+            notes.append(f"its include files are in {os.path.join(root, directory)}: add it to include in your modes")
+    return missing, notes
 
 
 def _has_c_sources(root: str, sources: list[str]) -> bool:

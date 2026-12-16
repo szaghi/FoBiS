@@ -7,8 +7,8 @@ prefix with ``lib/`` (libraries), ``include/`` (module files), ``bin/`` (applica
 (``lib/pkgconfig``) and the list of modules provided, so a FoBiS, CMake or make consumer links it the same way.
 
 Backends: ``fobis`` (the package's fobos, the mode matching the compiler family), ``fpm`` (fpm itself, required on
-PATH: a package without a fobos is built by its own manifest, never by FoBiS), ``cmake`` and ``recipe`` (see `recipe`),
-``make``.
+PATH: a package without a fobos is built by its own manifest, not by FoBiS unless ``use=sources`` says so), ``cmake``
+and ``recipe`` (see `recipe`), ``make``.
 """
 
 from __future__ import annotations
@@ -292,7 +292,8 @@ def install_fpm(
 ) -> None:
     """
     Build an fpm package with fpm itself (its manifest is the build: flags, preprocessing, C sources, its own
-    dependencies) and the consumer's compiler; fpm missing is an error: FoBiS never compiles an fpm package itself.
+    dependencies) and the consumer's compiler; fpm missing is an error: FoBiS itself compiles only a dependency whose
+    spec says ``use=sources``.
 
     The library is built first, alone: a copy of the package whose manifest drops executables and examples (fpm
     compiles every program it finds, and a demo that does not compile, as in M_CLI2 1.0.0, must not stop a library
