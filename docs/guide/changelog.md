@@ -4,6 +4,23 @@ All notable changes to FoBiS.py are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.2] — 2026-12-16
+### Added
+- **scaffold**: The family's fonts, docs/.vitepress/theme/fonts.css and the @fontsource deps
+
+- **fetch**: Use=sources compiles a dependency that has no fobos
+
+
+### Documentation
+- **ecosystem**: The scaffold's verbatim files include docs/.vitepress/theme/fonts.css
+
+- **examples**: The scaffold status of the ecosystem tutorial lists fonts.css
+
+- **fonts**: The family's fonts, IBM Plex Sans and IBM Plex Mono, self-hosted
+
+- **og**: Add the Open Graph card and meta tags of the documentation site
+
+
 ## [4.0.1] — 2026-12-02
 ### Fixed
 - **fobos**: A fobos on another Windows drive

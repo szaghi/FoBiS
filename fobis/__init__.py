@@ -1,6 +1,6 @@
 """FoBiS.py main package"""
 
-__version__ = "4.0.1"
+__version__ = "4.0.2"
 # Copyright (C) 2015  Stefano Zaghi
 #
 # This file is part of FoBiS.py.
