@@ -4,6 +4,11 @@ All notable changes to FoBiS.py are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.3] — 2026-12-16
+### Fixed
+- **installer**: A tool still writing is no failure
+
+
 ## [4.0.2] — 2026-12-16
 ### Added
 - **scaffold**: The family's fonts, docs/.vitepress/theme/fonts.css and the @fontsource deps
