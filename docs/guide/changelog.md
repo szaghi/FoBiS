@@ -4,6 +4,11 @@ All notable changes to FoBiS.py are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.4] — 2026-12-19
+### Fixed
+- **fetch**: A dependency bundled without git is used as is, and git never acts on the enclosing repository
+
+
 ## [4.0.3] — 2026-12-16
 ### Fixed
 - **installer**: A tool still writing is no failure
