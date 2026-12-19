@@ -148,7 +148,7 @@ def test_fetch_existing_dep_no_update():
 def test_fetch_existing_dep_with_update():
     with tempfile.TemporaryDirectory() as tmpdir:
         dep_dir = os.path.join(tmpdir, "dep")
-        os.makedirs(dep_dir)
+        os.makedirs(os.path.join(dep_dir, ".git"))  # an existing clone
         fetcher = Fetcher(deps_dir=tmpdir)
         with patch("fobis.Fetcher.syswork", return_value=(0, "")) as mock_sw:
             fetcher.fetch("dep", "https://github.com/user/dep", update=True)
@@ -163,7 +163,7 @@ def test_fetch_existing_dep_with_update():
 def test_fetch_with_tag_checks_out_ref():
     with tempfile.TemporaryDirectory() as tmpdir:
         dep_dir = os.path.join(tmpdir, "dep")
-        os.makedirs(dep_dir)
+        os.makedirs(os.path.join(dep_dir, ".git"))  # an existing clone
         fetcher = Fetcher(deps_dir=tmpdir)
         with patch("fobis.Fetcher.syswork", return_value=(0, "")) as mock_sw:
             fetcher.fetch("dep", "https://github.com/user/dep", tag="v1.0.0")
@@ -176,7 +176,7 @@ def test_fetch_with_tag_checks_out_ref():
 def test_fetch_update_branch_fast_forwards_to_remote():
     with tempfile.TemporaryDirectory() as tmpdir:
         dep_dir = os.path.join(tmpdir, "dep")
-        os.makedirs(dep_dir)
+        os.makedirs(os.path.join(dep_dir, ".git"))  # an existing clone
         fetcher = Fetcher(deps_dir=tmpdir)
         with patch("fobis.Fetcher.syswork", return_value=(0, "")) as mock_sw:
             fetcher.fetch("dep", "https://github.com/user/dep", branch="master", update=True)
@@ -219,7 +219,7 @@ def test_fetch_update_tag_does_not_merge():
 def test_fetch_update_branch_merge_failure_logged():
     with tempfile.TemporaryDirectory() as tmpdir:
         dep_dir = os.path.join(tmpdir, "dep")
-        os.makedirs(dep_dir)
+        os.makedirs(os.path.join(dep_dir, ".git"))  # an existing clone
         warnings = []
         fetcher = Fetcher(deps_dir=tmpdir, print_w=warnings.append)
 
@@ -234,7 +234,7 @@ def test_fetch_update_branch_merge_failure_logged():
 def test_fetch_checkout_failure_logged():
     with tempfile.TemporaryDirectory() as tmpdir:
         dep_dir = os.path.join(tmpdir, "dep")
-        os.makedirs(dep_dir)
+        os.makedirs(os.path.join(dep_dir, ".git"))  # an existing clone
         warnings = []
         fetcher = Fetcher(deps_dir=tmpdir, print_w=warnings.append)
         with patch("fobis.Fetcher.syswork", return_value=(1, "error: ref not found")):

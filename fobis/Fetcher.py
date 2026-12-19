@@ -43,6 +43,7 @@ class Fetcher:
 
     DEPS_CONFIG_FILE = ".deps_config.ini"
     LOCK_FILE = "fobos.lock"
+    BUNDLED = "bundled"  # the commit `fetch` returns for a bundled dependency (a copy without git)
 
     def __init__(
         self,
@@ -430,7 +431,8 @@ class Fetcher:
         Returns
         -------
         tuple[str, str]
-          ``(dep_dir, commit_sha)``
+          ``(dep_dir, commit_sha)``; *commit_sha* is `BUNDLED` for a bundled dependency (a copy without git, as a
+          release tarball ships it: no git command runs in it), ``""`` when it was not cloned
         """
         dep_dir = self.dep_dir(name)
         if not os.path.exists(self.deps_dir):
@@ -443,6 +445,8 @@ class Fetcher:
                 self.print_n(f"Dependency {name} already fetched (from Software Heritage, {tag})")
                 return dep_dir, "swh:" + recorded["directory"]
             shutil.rmtree(dep_dir)
+        if os.path.isdir(dep_dir) and not os.path.exists(os.path.join(dep_dir, ".git")):
+            return dep_dir, self._bundled(name, dep_dir, update)
         recent = name in self.cloned  # cloned moments ago by this run: no second report
         if not os.path.exists(dep_dir):
             self.cloned.add(name)
@@ -514,6 +518,37 @@ class Fetcher:
         sha_result = syswork(["git", "-C", dep_dir, "rev-parse", "HEAD"])
         commit_sha = sha_result[1].strip() if sha_result[0] == 0 else ""
         return dep_dir, commit_sha
+
+    def _bundled(self, name: str, dep_dir: str, update: bool) -> str:
+        """
+        Report a bundled dependency: a copy without git, as a release tarball ships it.
+
+        No git command may run in it: inside another repository (a project's own clone), git would act on that one.
+        The caller checks its content against the lock.
+
+        Parameters
+        ----------
+        name : str
+          dependency name
+        dep_dir : str
+          its directory, holding no ``.git``
+        update : bool
+          ``--update`` was asked: a copy without git cannot be refreshed, a failure (the copy stays in use)
+
+        Returns
+        -------
+        str
+          `BUNDLED`, the commit of a copy that has none
+        """
+        if update:
+            self.print_w(
+                f"Error: {name} is bundled in {dep_dir} (no git repository): --update cannot refresh it; "
+                "remove the directory to clone it"
+            )
+            self.failures.append(f"{name}: bundled (no git repository), --update cannot refresh it")
+        else:
+            self.print_n(f"Dependency {name} is bundled (no git repository): used as is")
+        return self.BUNDLED
 
     @staticmethod
     def _has_ref(dep_dir: str, ref: str) -> bool:

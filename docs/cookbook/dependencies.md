@@ -67,6 +67,11 @@ The specification is `name = SOURCE [:: option]...`; the name is the directory u
 - **A dependency already cloned is not cloned again:** `fetch` prints `already fetched` and checks out the pin, so a
   `tag=` changed in the fobos is applied by a plain `fobis fetch` when the tag existed at clone time. A tag made
   later needs `--update`.
+- **A dependency bundled without git is used as is:** a directory of `deps_dir` with no `.git` (a release tarball
+  that carries its dependencies, as the fortran-toolchains release workflow packs them) gets no git command. `fetch`
+  prints `is bundled`, compares its content with the `tree` of its lock entry (the git tree of the commit it was
+  bundled from: a warning when they differ, an error with `--frozen`) and keeps that entry. `--update` cannot refresh
+  it and fails: remove the directory to clone it.
 
 ## A version range
 

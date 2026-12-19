@@ -27,6 +27,7 @@ import re
 import shutil
 import sys
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from . import compile_commands
@@ -45,6 +46,9 @@ from .utils import (
     syswork,
     tracked_mod_files,
 )
+
+if TYPE_CHECKING:
+    from .Fetcher import Fetcher
 
 
 def main():
@@ -462,8 +466,9 @@ def _fetch_dependencies(configuration, fetcher, print_n, print_w) -> list[dict] 
         )
 
         # Verify against lockfile (non-frozen: warn only). Not with --update: moving past the lock is
-        # its purpose, and the lock is rewritten below.
-        if lock and not frozen and not configuration.cliargs.update:
+        # its purpose, and the lock is rewritten below. Not a bundled copy: it has no HEAD (checked by content below).
+        bundled = commit_sha == fetcher.BUNDLED
+        if lock and not frozen and not configuration.cliargs.update and not bundled:
             fetcher.verify_lock(name, dep_path, lock)
 
         if not commit_sha:  # not cloned (the failure is recorded): nothing to build, the old lock entry kept
@@ -481,6 +486,10 @@ def _fetch_dependencies(configuration, fetcher, print_n, print_w) -> list[dict] 
             | ({"prefix": backend_prefix} if backend_prefix else {})
             | ({"library": library_dir(dep_path, "fpm")} if as_library else {})
         )
+
+        if bundled:
+            lock_entries.append(_bundled_lock_entry(name, parsed, dep_path, lock.get(name, {}), frozen, fetcher))
+            continue
 
         # The content identity: a tag of the lock that now names another tree has been moved (a release changed)
         tree = _git_tree(dep_path)
@@ -798,6 +807,55 @@ def _content_tree(path: str) -> str:
         )  # fmt: skip
         result = run_git(f"--git-dir={git_dir}", "write-tree")
         return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _bundled_lock_entry(
+    name: str, parsed: dict[str, str], dep_path: str, locked: dict[str, str], frozen: bool, fetcher: "Fetcher"
+) -> dict[str, str]:
+    """
+    The lock entry of a bundled dependency (a copy without git, as a release tarball ships it).
+
+    Its content tree is checked against the lock's tree: a copy edited since it was bundled is reported, an error with
+    ``--frozen``. The locked entry is kept as it is (the commit cannot be read from the copy); without one, the entry
+    records the content tree and no commit.
+
+    Parameters
+    ----------
+    name : str
+      dependency name
+    parsed : dict
+      its fobos specification
+    dep_path : str
+      its directory
+    locked : dict
+      its entry in the lock (empty when it has none)
+    frozen : bool
+      ``--frozen``: a copy that is not the locked one is an error
+    fetcher : Fetcher
+      the messages and the failures
+
+    Returns
+    -------
+    dict
+      the lock entry
+    """
+    tree = _content_tree(dep_path)
+    if locked.get("tree") == tree:
+        fetcher.print_n(f"{name}: bundled, tree {tree[:12]} as locked")
+    elif locked.get("tree"):
+        message = f"{name}: the bundled copy (tree {tree[:12]}) is not the locked one ({locked['tree'][:12]})"
+        if frozen:
+            fetcher.print_w(f"Error: {message}")
+            fetcher.failures.append(f"{name}: bundled copy does not match the lock")
+        else:
+            fetcher.print_w(f"Warning: {message}: edited since it was bundled?")
+    if locked:
+        return {"name": name, **locked}
+    entry = {"name": name, "url": parsed["url"], "commit": "", "tree": tree}
+    for pin_key in ("branch", "tag", "rev", "semver", "dev"):
+        if pin_key in parsed:
+            entry[pin_key] = parsed[pin_key]
+    return entry
 
 
 def _git_tree(path: str) -> str:
