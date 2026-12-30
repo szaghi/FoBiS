@@ -4,6 +4,11 @@ All notable changes to FoBiS.py are documented here.
 Versions follow [Semantic Versioning](https://semver.org/).
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.5] — 2026-12-30
+### Performance
+- **build**: Count the dependency order in one pass over each closure (#228)
+
+
 ## [4.0.4] — 2026-12-19
 ### Fixed
 - **fetch**: A dependency bundled without git is used as is, and git never acts on the enclosing repository
