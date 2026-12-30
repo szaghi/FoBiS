@@ -550,11 +550,16 @@ class ParsedFile:
         """
         Sort dependencies.
         """
-        for dep in self.pfile_dep_all:
-            for other_dep in self.pfile_dep_all:
-                if other_dep != dep:
-                    if dep in other_dep.pfile_dep_all:
-                        dep.order += 1
+        # ``pfile_dep_all`` is a transitive, de-duplicated closure.  Walk each
+        # closure once and credit every dependency it contains instead of
+        # repeatedly scanning that closure with ``dep in ...`` for every pair
+        # of files.  The old implementation performed a list membership scan
+        # for every pair, which adds another factor proportional to the
+        # closure size on dense or chain-shaped dependency graphs.
+        for other_dep in self.pfile_dep_all:
+            for dep in other_dep.pfile_dep_all:
+                if dep != other_dep:
+                    dep.order += 1
         self.pfile_dep_all.sort(key=operator.attrgetter("order"), reverse=True)
         return
 
